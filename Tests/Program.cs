@@ -1,0 +1,394 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Nuadha;
+
+if (args is ["--wsl"])
+{
+    var wslSettings = new Settings();
+    var wslManager = new AppManager(wslSettings);
+    if (wslManager.Entries().Length != 0) throw new Exception("WSL must be opt-in.");
+    wslSettings.Airgetlam = new AirgetlamProfile();
+    if (wslManager.Entries().Single() != WslAirgetlam.Entry || wslSettings.Apps.Count != 0)
+        throw new Exception("WSL viewer leaked into the Windows executable list.");
+    var game = new GameDataSettings(DumpLocation: Path.GetTempPath(), DumpRoot: AppContext.BaseDirectory);
+    var paths = wslSettings.Airgetlam.Sources(game);
+    if (paths[0] != AppContext.BaseDirectory || paths.Skip(1).Any(x => x != "-"))
+        throw new Exception("Dump precedence or seed defaults incorrect.");
+    var command = WslAirgetlam.Command("prepare", @"C:\two words\x$test.json");
+    if (Path.GetFileName(command.FileName) != "wsl.exe" || command.UseShellExecute ||
+        command.ArgumentList[1] != "Debian" || !command.ArgumentList[7].Contains("microsoft-standard-WSL2") ||
+        command.ArgumentList[7].Contains("x$test") || command.ArgumentList.Last() != @"C:\two words\x$test.json")
+        throw new Exception("Invalid WSL command boundary.");
+    try { new AirgetlamProfile("relative.json").Sources(game); throw new Exception("Accepted relative path."); }
+    catch (InvalidOperationException) { }
+    var launch = WslAirgetlam.Command("launch", "builtin", @"C:\game dump");
+    if (launch.ArgumentList[^1] != @"C:\game dump" ||
+        !launch.ArgumentList[7].Contains("-auction-timezone America/Los_Angeles") ||
+        !launch.ArgumentList[7].Contains("-data \"$data\""))
+        throw new Exception("Missing dump or Pacific auction time zone.");
+    var wsl = CompanionRouting.Resolve("wsl", wslSettings.ProductionAddress);
+    var production = CompanionRouting.Resolve("production", wslSettings.ProductionAddress);
+    foreach (var app in new[] { "Looted", "TuanTimer", "MabiStonks", "MabiPartyBuilderCompanion", "MabiCharacterSimulator" })
+    {
+        var entry = new AppEntry("test", app, app + ".exe", "");
+        var info = new ProcessStartInfo(entry.Executable) { UseShellExecute = false };
+        CompanionRouting.Apply(entry, info, wsl);
+        if (info.Environment[CompanionRouting.Variable] != "http://127.0.0.1:18317") throw new Exception(app);
+        CompanionRouting.Apply(entry, info, production);
+        if (info.Environment[CompanionRouting.Variable] != wslSettings.ProductionAddress) throw new Exception(app);
+        CompanionRouting.Apply(entry, info, CompanionRouting.Resolve("default", ""));
+        if (info.Environment.ContainsKey(CompanionRouting.Variable)) throw new Exception(app);
+        CompanionRouting.Apply(WslAirgetlam.Entry, info, wsl);
+        if (info.Environment.ContainsKey(CompanionRouting.Variable)) throw new Exception("Routed server");
+    }
+    try { CompanionRouting.Resolve("http://other/", ""); throw new Exception("Accepted arbitrary source"); }
+    catch (InvalidOperationException) { }
+    Console.WriteLine("WSL configuration and companion routing checks passed.");
+    return;
+}
+
+if (args.Length == 3 && args[0] == "--cards")
+{
+    string executable = Path.GetFullPath(args[1]);
+    Exception? failure = null;
+    var thread = new Thread(() =>
+    {
+        MainWindow? window = null;
+        AppManager? manager = null;
+        try
+        {
+            var settings = new Settings
+            {
+                Token = new string('A', 64),
+                Apps = Enumerable.Range(0, 16)
+                    .Select(i => new AppEntry(i.ToString(), i == 0 ? "Nuadha fixture" : $"Companion {i}", executable, "")).ToList()
+            };
+            using (var port = new TcpListener(IPAddress.Loopback, 0))
+            {
+                port.Start();
+                settings.Port = ((IPEndPoint)port.LocalEndpoint).Port;
+            }
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=Nuadha cards test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+            manager = new AppManager(settings);
+            var api = ControlApi.StartAsync(manager, settings, certificate).GetAwaiter().GetResult();
+            var application = new System.Windows.Application();
+            using var instance = SingleInstance.Start(application)
+                ?? throw new Exception("Another Nuadha instance is already running.");
+            window = new MainWindow(manager, settings, api);
+            window.Show();
+            window.UpdateLayout();
+            foreach (var state in new[] { System.Windows.WindowState.Normal, System.Windows.WindowState.Maximized })
+            {
+                window.WindowState = state;
+                window.WindowState = System.Windows.WindowState.Minimized;
+                if (window.IsVisible) throw new Exception("Minimize did not hide Nuadha.");
+                using var duplicate = Process.Start(new ProcessStartInfo(Path.GetFullPath(args[2])) { UseShellExecute = false })
+                    ?? throw new Exception("Could not start a duplicate instance.");
+                WaitUntil(() => duplicate.HasExited && window.IsVisible && window.WindowState == state,
+                    $"A duplicate did not restore the {state} window.");
+                if (duplicate.ExitCode != 0) throw new Exception("The duplicate instance failed.");
+            }
+            window.WindowState = System.Windows.WindowState.Normal;
+            var cards = (System.Windows.Controls.ItemsControl)window.FindName("Apps");
+            if (cards.Items.Count != 16) throw new Exception("Expected 16 application cards.");
+            var first = (System.Windows.DependencyObject)cards.ItemContainerGenerator.ContainerFromIndex(0);
+            var buttons = Descendants(first).OfType<System.Windows.Controls.Button>().ToDictionary(b => b.Content.ToString()!);
+            if (!buttons["Launch"].IsEnabled || buttons["Close"].IsEnabled || !buttons["Remove"].IsEnabled)
+                throw new Exception("Stopped card controls are incorrect.");
+            buttons["Launch"].RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            WaitUntil(() => manager.Statuses()[0].State == "running", "Card launch did not start the fixture.");
+            WaitUntil(() =>
+            {
+                var container = cards.ItemContainerGenerator.ContainerFromIndex(0);
+                return container is not null && Descendants(container).OfType<System.Windows.Controls.Button>()
+                    .Any(b => Equals(b.Content, "Close") && b.IsEnabled);
+            }, "Running card did not enable Close.");
+            int runningPid = manager.Statuses()[0].ProcessIds.Single();
+            using var running = Process.GetProcessById(runningPid);
+            nint fixtureWindow = 0;
+            WaitUntil(() => (fixtureWindow = FixtureWindow(running)) != 0, "The fixture window did not appear.");
+            ShowWindow(fixtureWindow, 6);
+            WaitUntil(() => IsIconic(fixtureWindow), "The test fixture did not minimize.");
+            first = (System.Windows.DependencyObject)cards.ItemContainerGenerator.ContainerFromIndex(0);
+            var activate = Descendants(first).OfType<System.Windows.Controls.Button>()
+                .Single(b => Equals(b.Content, "Bring to front") && b.IsEnabled);
+            activate.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            WaitUntil(() => !IsIconic(fixtureWindow), "Bring to front did not restore the fixture.");
+            ShowWindow(fixtureWindow, 0);
+            WaitUntil(() => !IsWindowVisible(fixtureWindow), "The test fixture did not hide.");
+            WaitUntil(() =>
+            {
+                var container = cards.ItemContainerGenerator.ContainerFromIndex(0);
+                return container is not null && Descendants(container).OfType<System.Windows.Controls.Button>()
+                    .Any(b => Equals(b.Content, "Bring to front") && b.IsEnabled);
+            }, "Bring to front did not become available again.");
+            first = (System.Windows.DependencyObject)cards.ItemContainerGenerator.ContainerFromIndex(0);
+            Descendants(first).OfType<System.Windows.Controls.Button>().Single(b => Equals(b.Content, "Bring to front"))
+                .RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            WaitUntil(() => IsWindowVisible(fixtureWindow), "Bring to front did not restore a tray-hidden window.");
+            if (manager.Statuses()[0].ProcessIds.Single() != runningPid)
+                throw new Exception("Bring to front replaced the running instance.");
+            WaitUntil(() =>
+            {
+                var container = cards.ItemContainerGenerator.ContainerFromIndex(0);
+                return container is not null && Descendants(container).OfType<System.Windows.Controls.Button>()
+                    .Any(b => Equals(b.Content, "Close") && b.IsEnabled);
+            }, "Close did not become available after restoring the window.");
+            first = (System.Windows.DependencyObject)cards.ItemContainerGenerator.ContainerFromIndex(0);
+            Descendants(first).OfType<System.Windows.Controls.Button>().Single(b => Equals(b.Content, "Close"))
+                .RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            WaitUntil(() => manager.Statuses()[0].State == "stopped", "Card close did not stop the fixture.");
+            window.Close();
+            window = null;
+            application.Shutdown();
+        }
+        catch (Exception ex) { failure = ex; }
+        finally
+        {
+            if (manager is not null && manager.Statuses()[0].State == "running")
+            {
+                try { Task.Run(() => manager.ControlAsync("0", "stop")).GetAwaiter().GetResult(); }
+                catch (Exception ex) { failure = new AggregateException(failure ?? ex, ex); }
+            }
+            window?.Close();
+        }
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    if (failure is not null) throw new Exception("Card test failed.", failure);
+    Console.WriteLine("Nuadha card layout and controls passed.");
+    return;
+}
+
+static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject parent)
+{
+    for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+    {
+        var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+        yield return child;
+        foreach (var descendant in Descendants(child)) yield return descendant;
+    }
+}
+
+static void WaitUntil(Func<bool> condition, string message)
+{
+    var deadline = DateTime.UtcNow.AddSeconds(12);
+    while (!condition())
+    {
+        if (DateTime.UtcNow >= deadline) throw new Exception(message);
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+}
+
+if (args.Length == 1 && args[0] == "--tray")
+{
+    Exception? failure = null;
+    var thread = new Thread(() =>
+    {
+        try
+        {
+            var application = new System.Windows.Application();
+            var window = new System.Windows.Window { Title = "Nuadha tray test", Width = 400, Height = 300 };
+            var tray = new TrayController(window);
+            window.Show();
+            foreach (var state in new[] { System.Windows.WindowState.Normal, System.Windows.WindowState.Maximized })
+            {
+                window.WindowState = state;
+                window.WindowState = System.Windows.WindowState.Minimized;
+                if (window.IsVisible) throw new Exception($"Minimizing from {state} did not hide the window.");
+                tray.Restore();
+                if (!window.IsVisible || window.WindowState != state)
+                    throw new Exception($"Restoring from {state} did not restore visibility and window state.");
+            }
+            window.Close();
+            application.Shutdown();
+        }
+        catch (Exception ex) { failure = ex; }
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    if (failure is not null) throw new Exception("Tray test failed.", failure);
+    Console.WriteLine("Nuadha tray minimize and restore checks passed.");
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--probe-running")
+{
+    var actual = SettingsStore.Load();
+    using var actualCertificate = SettingsStore.GetCertificate(actual);
+    byte[] actualHash = SHA256.HashData(actualCertificate.RawData);
+    using var actualHandler = new HttpClientHandler
+    {
+        UseProxy = false,
+        ServerCertificateCustomValidationCallback = (_, cert, _, _) =>
+            cert is not null && CryptographicOperations.FixedTimeEquals(SHA256.HashData(cert.RawData), actualHash)
+    };
+    using var actualClient = new HttpClient(actualHandler) { BaseAddress = new Uri($"https://127.0.0.1:{actual.Port}") };
+    if ((await actualClient.GetAsync("/v1/apps")).StatusCode != HttpStatusCode.Unauthorized)
+        throw new Exception("The running server accepted an unauthenticated request.");
+    actualClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", actual.Token);
+    var status = await actualClient.GetAsync("/v1/apps");
+    if (!status.IsSuccessStatusCode)
+        throw new Exception("The running server rejected the authenticated request.");
+    using var document = System.Text.Json.JsonDocument.Parse(await status.Content.ReadAsStringAsync());
+    if (document.RootElement.GetArrayLength() != actual.Apps.Count + (actual.Airgetlam is null ? 0 : 1))
+        throw new Exception("The release did not load all configured companions.");
+    Console.WriteLine("Running Nuadha API passed pinning, authentication, and initial configuration checks.");
+    return;
+}
+
+if (args.Length is < 1 or > 3) throw new ArgumentException("Supply the fixture path, an optional equivalent alias, and an optional export test directory.");
+string fixture = Path.GetFullPath(args[0]);
+string id = Guid.NewGuid().ToString("N");
+var settings = new Settings
+{
+    Token = new string('A', 64),
+    Apps = [new AppEntry(id, "Nuadha fixture", fixture, "")]
+};
+using (var port = new TcpListener(IPAddress.Loopback, 0))
+{
+    port.Start();
+    settings.Port = ((IPEndPoint)port.LocalEndpoint).Port;
+}
+using var rsa = RSA.Create(2048);
+var request = new CertificateRequest("CN=Nuadha tests", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx, "test"),
+    "test", X509KeyStorageFlags.UserKeySet);
+byte[] expected = SHA256.HashData(certificate.RawData);
+string diagnostics = Path.Combine(Path.GetTempPath(), $"nuadha-tests-{id}");
+var manager = new AppManager(settings, diagnostics);
+string export = Path.Combine(args.Length == 3 ? Path.GetFullPath(args[2]) : Path.GetTempPath(), $"nuadha-export-{Guid.NewGuid():N}.json");
+try
+{
+    CredentialExport.Write(export, settings, Convert.ToHexString(expected));
+    var file = new FileInfo(export);
+    var acl = System.IO.FileSystemAclExtensions.GetAccessControl(file);
+    CheckAcl(acl.AreAccessRulesProtected && acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Count == 2,
+        "Exported credentials must have a protected, restricted ACL.");
+    bool refusedOverwrite = false;
+    try { CredentialExport.Write(export, settings, Convert.ToHexString(expected)); }
+    catch (IOException) { refusedOverwrite = true; }
+    CheckAcl(refusedOverwrite, "Credential export must not overwrite an existing file.");
+}
+finally { if (File.Exists(export)) File.Delete(export); }
+static void CheckAcl(bool condition, string message) { if (!condition) throw new Exception(message); }
+await using var server = await ControlApi.StartAsync(manager, settings, certificate);
+using var handler = new HttpClientHandler
+{
+    UseProxy = false,
+    ServerCertificateCustomValidationCallback = (_, cert, _, _) =>
+        cert is not null && CryptographicOperations.FixedTimeEquals(SHA256.HashData(cert.RawData), expected)
+};
+using var client = new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{settings.Port}") };
+void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+Check((await client.GetAsync("/v1/apps")).StatusCode == HttpStatusCode.Unauthorized, "Unauthenticated request was accepted.");
+Check((await client.PostAsync("/v1/airgetlam/source/wsl", null)).StatusCode == HttpStatusCode.Unauthorized,
+    "An unauthenticated source switch was accepted.");
+Check((await client.GetAsync($"/v1/apps/{id}/logs")).StatusCode == HttpStatusCode.Unauthorized,
+    "An unauthenticated diagnostics request was accepted.");
+client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new string('B', 64));
+Check((await client.GetAsync("/v1/apps")).StatusCode == HttpStatusCode.Unauthorized, "Invalid token was accepted.");
+client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.Token);
+Check((await client.GetAsync("/v1/apps")).IsSuccessStatusCode, "Authenticated status request failed.");
+Check((await client.GetStringAsync("/v1/airgetlam/source")).Contains("default"), "Wrong initial source.");
+Check((await client.PostAsync("/v1/airgetlam/source/arbitrary", null)).StatusCode == HttpStatusCode.Conflict,
+    "An arbitrary source was accepted.");
+Check((await client.GetAsync($"/v1/apps/{Guid.NewGuid():N}/logs")).StatusCode == HttpStatusCode.NotFound,
+    "Diagnostics exposed an unmanaged app.");
+Check((await client.PostAsync($"/v1/apps/{Guid.NewGuid():N}/start", null)).StatusCode == HttpStatusCode.Conflict,
+    "An unconfigured application was accepted.");
+Check((await client.PostAsync($"/v1/apps/{id}/start", null)).IsSuccessStatusCode, "Start failed.");
+Process? child = null;
+try
+{
+    for (int i = 0; i < 80; i++)
+    {
+        var state = manager.Statuses().Single();
+        if (state.ProcessIds.Length == 1)
+        {
+            child ??= Process.GetProcessById(state.ProcessIds[0]);
+            child.Refresh();
+            if (FixtureWindow(child) != 0) break;
+        }
+        await Task.Delay(100);
+    }
+    Check(child is not null && FixtureWindow(child) != 0, "Fixture did not open.");
+    if (args.Length >= 2)
+    {
+        var alias = new AppManager(new Settings { Apps = [new AppEntry(id, "Fixture", Path.GetFullPath(args[1]), "")] });
+        Check(alias.Statuses().Single().State == "running", "An equivalent executable path was not recognized.");
+    }
+    int firstPid = child!.Id;
+    Check((await client.PostAsync($"/v1/apps/{id}/restart", null)).IsSuccessStatusCode, "Restart failed.");
+    Check(child.HasExited, "Restart did not close the first process.");
+    child.Dispose();
+    child = null;
+    for (int i = 0; i < 80; i++)
+    {
+        var state = manager.Statuses().Single();
+        if (state.ProcessIds.Length == 1 && state.ProcessIds[0] != firstPid)
+        {
+            child ??= Process.GetProcessById(state.ProcessIds[0]);
+            child.Refresh();
+            if (FixtureWindow(child) != 0) break;
+        }
+        await Task.Delay(100);
+    }
+    Check(child is not null && FixtureWindow(child) != 0, "Restarted fixture did not open.");
+    ShowWindow(FixtureWindow(child!), 0);
+    var stopped = await client.PostAsync($"/v1/apps/{id}/stop", null);
+    Check(stopped.IsSuccessStatusCode, "Stopping a hidden window failed: " + await stopped.Content.ReadAsStringAsync());
+    Check(child!.HasExited && manager.Statuses().Single().State == "stopped", "Stopped process is still running.");
+    string trace = "";
+    for (int i = 0; i < 20 && !trace.Contains("process-exited", StringComparison.Ordinal); i++)
+    {
+        trace = await client.GetStringAsync($"/v1/apps/{id}/logs");
+        if (!trace.Contains("process-exited", StringComparison.Ordinal)) await Task.Delay(100);
+    }
+    Check(trace.Contains("process-started", StringComparison.Ordinal) &&
+        trace.Contains("process-exited", StringComparison.Ordinal) &&
+        trace.Contains("diagnostic fixture stderr", StringComparison.Ordinal),
+        "The authenticated diagnostics stream did not contain launch, exit and standard error records.");
+    Console.WriteLine("Nuadha authenticated API and process lifecycle checks passed.");
+}
+finally
+{
+    if (child is not null)
+    {
+        if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); }
+        child.Dispose();
+    }
+    if (Directory.Exists(diagnostics))
+    {
+        foreach (string path in Directory.EnumerateFiles(diagnostics)) File.Delete(path);
+        Directory.Delete(diagnostics);
+    }
+}
+
+[DllImport("user32.dll")] static extern bool IsIconic(nint window);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+[DllImport("user32.dll")] static extern bool ShowWindow(nint window, int command);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindow(string? className, string title);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+static nint FixtureWindow(Process process)
+{
+    nint window = FindWindow(null, "Nuadha fixture");
+    GetWindowThreadProcessId(window, out uint pid);
+    return pid == process.Id ? window : 0;
+}

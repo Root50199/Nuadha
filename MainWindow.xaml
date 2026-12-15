@@ -1,0 +1,173 @@
+<Window x:Class="Nuadha.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Nuadha" Width="980" Height="650" MinWidth="700" MinHeight="460"
+        Background="#111827" Foreground="#F1F5F9">
+  <Window.Resources>
+    <Style x:Key="ActionButton" TargetType="Button">
+      <Setter Property="Background" Value="#2C3951"/>
+      <Setter Property="Foreground" Value="#E4ECFA"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="12,7"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="6"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Surface" Property="Opacity" Value="0.8"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Surface" Property="Opacity" Value="0.35"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="#BFD1FF"/>
+                <Setter TargetName="Surface" Property="BorderThickness" Value="1"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+      <Setter Property="Background" Value="#5378DB"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style x:Key="CardButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+      <Setter Property="Padding" Value="8,7"/>
+      <Setter Property="FontSize" Value="11"/>
+    </Style>
+    <Style x:Key="PrimaryCardButton" TargetType="Button" BasedOn="{StaticResource CardButton}">
+      <Setter Property="Background" Value="#5378DB"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel LastChildFill="True">
+      <Button DockPanel.Dock="Right" Content="Settings" Click="GameDataSettingsClicked" Style="{StaticResource ActionButton}" Margin="12,0,0,0"/>
+      <Button DockPanel.Dock="Right" Content="+ Add application" Click="AddClicked"
+              Style="{StaticResource PrimaryButton}" Margin="12,0,0,0"/>
+      <StackPanel>
+        <TextBlock Text="NUADHA  /  COMPANION MANAGER" Foreground="#99B4F7"
+                   FontSize="11" FontWeight="SemiBold"/>
+        <TextBlock Text="Your companions" FontSize="28" FontWeight="SemiBold" Margin="0,6,0,0"/>
+        <Button x:Name="SourceButton" HorizontalAlignment="Left" Click="SourceClicked"
+                ToolTip="Choose Airgetlam for all companions" Style="{StaticResource CardButton}" Margin="0,6,0,0"/>
+      </StackPanel>
+    </DockPanel>
+    <Border Grid.Row="1" Height="1" Background="#2A3448" Margin="0,20,0,14"/>
+    <Grid Grid.Row="2">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl x:Name="Apps">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Width="296" Margin="0,0,14,14" CornerRadius="10"
+                      Background="#1B2536" BorderBrush="#35435B" BorderThickness="1" Padding="16">
+                <StackPanel>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Border Width="52" Height="52" CornerRadius="9" Background="#303F5A"
+                            ToolTip="{Binding IconError}">
+                      <Grid>
+                        <TextBlock Text="{Binding Initial}" FontSize="22" FontWeight="SemiBold"
+                                   Foreground="#BFD1FF" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                <DataTrigger Binding="{Binding HasIcon}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                        <Image Source="{Binding Icon}" Width="36" Height="36" Stretch="Uniform"/>
+                      </Grid>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="12,1,0,0" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold"
+                                 TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                      <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                          <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                              <Setter Property="Fill" Value="#94A3B8"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding State}" Value="running"><Setter Property="Fill" Value="#63D7A6"/></DataTrigger>
+                                <DataTrigger Binding="{Binding State}" Value="unknown"><Setter Property="Fill" Value="#F2B76B"/></DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding StatusLabel}" Foreground="#B6C5D8" FontSize="12"
+                                   ToolTip="{Binding Error}"/>
+                      </StackPanel>
+                    </StackPanel>
+                  </Grid>
+                  <TextBlock Text="{Binding Executable}" ToolTip="{Binding Executable}" Foreground="#8190A8"
+                             FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,14,0,14"/>
+                  <TextBlock Text="{Binding Error}" Foreground="#F2B76B" FontSize="11"
+                             TextWrapping="Wrap" Margin="0,0,0,10">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Error}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                  <WrapPanel>
+                    <Button Content="{Binding OpenLabel}" Click="OpenClicked" IsEnabled="{Binding CanOpen}"
+                            Style="{StaticResource PrimaryCardButton}" Margin="0,0,6,0"/>
+                    <Button Content="Close" Click="StopClicked" IsEnabled="{Binding CanStop}"
+                            Style="{StaticResource CardButton}" Margin="0,0,6,0"/>
+                    <Button Content="Restart" Click="RestartClicked" IsEnabled="{Binding CanStop}"
+                            Style="{StaticResource CardButton}" Margin="0,0,6,0"/>
+                    <Button Content="Remove" Click="RemoveClicked" IsEnabled="{Binding CanRemove}"
+                            Style="{StaticResource CardButton}"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <TextBlock Text="No companions yet. Add an application to get started."
+                 Foreground="#A8B5C9" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock.Style>
+          <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding HasItems, ElementName=Apps}" Value="False">
+                <Setter Property="Visibility" Value="Visible"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </TextBlock.Style>
+      </TextBlock>
+    </Grid>
+    <Border Grid.Row="3" BorderBrush="#2A3448" BorderThickness="0,1,0,0" Padding="0,14,0,0">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Airgetlam (WSL 2)" Click="AirgetlamSettingsClicked"
+                Style="{StaticResource ActionButton}" Margin="12,0,0,0"/>
+        <Button DockPanel.Dock="Right" Content="API connection details" Click="ApiDetailsClicked"
+                Style="{StaticResource ActionButton}" Margin="12,0,0,0"/>
+        <StackPanel>
+          <TextBlock x:Name="ApiStatus" Foreground="#9CABBF" TextWrapping="Wrap" FontSize="12"/>
+          <TextBlock x:Name="PatcherVersion" Foreground="#9CABBF" Margin="0,4,0,0"/>
+          <TextBlock x:Name="Status" Foreground="#E8C587" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>
