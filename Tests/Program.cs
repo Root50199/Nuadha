@@ -9,6 +9,17 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--viewer-versions"])
+{
+    if (ViewerUpdates.Valid("main") || ViewerUpdates.Valid(new string('a', 40) + "\n"))
+        throw new Exception("Invalid revision accepted.");
+    var head = await ViewerUpdates.LatestAsync();
+    var config = SettingsStore.Load();
+    foreach (var source in new[] { "wsl", "production" })
+        Console.WriteLine(source + " - " + await ViewerUpdates.CheckAsync(source, config.ProductionAddress, head, false));
+    return;
+}
+
 if (args is ["--wsl"])
 {
     var wslSettings = new Settings();

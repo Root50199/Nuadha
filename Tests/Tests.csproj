@@ -13,6 +13,7 @@
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <Compile Include="Program.cs" />
+    <Compile Include="..\ViewerUpdates.cs" Link="ViewerUpdates.cs" />
     <Compile Include="..\CompanionRouting.cs" Link="CompanionRouting.cs" />
     <Compile Include="..\WslAirgetlam.cs" Link="WslAirgetlam.cs" />
     <Compile Include="..\AirgetlamDatabaseExport.cs" Link="AirgetlamDatabaseExport.cs" />
