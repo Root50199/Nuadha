@@ -19,6 +19,7 @@ public partial class App : Application
             var api = await ControlApi.StartAsync(manager, settings, SettingsStore.GetCertificate(settings));
             var window = new MainWindow(manager, settings, api);
             MainWindow = window;
+            window.StartViewerUpdates();
             window.Show();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or

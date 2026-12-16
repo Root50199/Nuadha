@@ -9,6 +9,26 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--deploy-wsl"])
+{
+    string revision = await ViewerUpdates.LatestAsync();
+    Console.WriteLine(await ViewerUpdates.CheckAsync("wsl", "", revision, true));
+    return;
+}
+if (args is ["--update-checks"])
+{
+    string revision = new string('a', 40);
+    var command = ViewerUpdates.GuestBuild(revision, @"C:\temp\archive with spaces");
+    if (command.UseShellExecute || command.ArgumentList[1] != "Debian" ||
+        !command.ArgumentList[7].Contains("microsoft-standard-WSL2") ||
+        !command.ArgumentList[7].Contains("sidekick -replace") ||
+        command.ArgumentList[9] != revision || command.ArgumentList[7].Contains(revision))
+        throw new Exception("Guest boundary failed.");
+    try { ViewerUpdates.GuestBuild("main", "bad"); throw new Exception("Accepted a branch name."); }
+    catch (ArgumentException) { }
+    Console.WriteLine("Deployment checks passed.");
+    return;
+}
 if (args is ["--viewer-versions"])
 {
     if (ViewerUpdates.Valid("main") || ViewerUpdates.Valid(new string('a', 40) + "\n"))

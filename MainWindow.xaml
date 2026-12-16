@@ -63,7 +63,7 @@
         <Button x:Name="SourceButton" HorizontalAlignment="Left" Click="SourceClicked"
                 ToolTip="Choose Airgetlam for all companions" Style="{StaticResource CardButton}" Margin="0,6,0,0"/>
         <Button x:Name="ViewerUpdatesButton" Click="ViewerUpdatesClicked" Content="Airgetlam updates  &#x25BE;"
-                ToolTip="Check GitHub main and notify a viewer without interrupting capture"
+                ToolTip="Deploy GitHub main to both viewers automatically every five minutes"
                 Style="{StaticResource CardButton}" Margin="8,6,0,0"/>
         </WrapPanel>
       </StackPanel>
