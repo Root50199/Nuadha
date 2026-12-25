@@ -92,8 +92,12 @@
                       Margin="0,0,14,14" Style="{StaticResource ActionButton}" Background="#BD1B2536"
                       AutomationProperties.Name="{Binding Name}" IsEnabled="{Binding CanRemove}">
                 <StackPanel>
+                  <Image x:Name="CatalogImage" Visibility="Collapsed" Source="{Binding CatalogIcon}" Width="44" Height="44"
+                         Margin="0,0,0,5" RenderOptions.BitmapScalingMode="HighQuality"/>
                   <TextBlock x:Name="PlusSign" Text="+" HorizontalAlignment="Center" FontSize="34" Foreground="#99B4F7"/>
                   <TextBlock Text="{Binding Name}" HorizontalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="CatalogDescription" Visibility="Collapsed" Text="{Binding Description}" Width="260"
+                             TextAlignment="Center" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"/>
                   <TextBlock x:Name="InstallHint" Visibility="Collapsed" Text="Not installed  ·  Install" Margin="0,8,0,0" HorizontalAlignment="Center" Foreground="#BDD3FF"/>
                 </StackPanel>
               </Button>
@@ -168,6 +172,8 @@
                 <DataTrigger Binding="{Binding IsInstall}" Value="True">
                   <Setter TargetName="AddTile" Property="Opacity" Value="0.65"/>
                   <Setter TargetName="PlusSign" Property="Visibility" Value="Collapsed"/>
+                  <Setter TargetName="CatalogImage" Property="Visibility" Value="Visible"/>
+                  <Setter TargetName="CatalogDescription" Property="Visibility" Value="Visible"/>
                   <Setter TargetName="InstallHint" Property="Visibility" Value="Visible"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsAdd}" Value="True">

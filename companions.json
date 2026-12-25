@@ -1,3 +1,7 @@
 [
-  { "Name": "Looted", "Repository": "Looted" }
+  {
+    "Name": "Looted",
+    "Repository": "Looted",
+    "Description": "Spot nearby loot and compare new gear against your reforge priorities."
+  }
 ]

@@ -332,7 +332,7 @@ internal sealed record CompanionRelease(AppEntry Entry, Version Version, long As
         Path.Combine(AppContext.BaseDirectory, "Companions", name);
 
 
-    internal sealed record Companion(string Name, string Repository);
+    internal sealed record Companion(string Name, string Repository, string Description);
     internal static IReadOnlyList<Companion> Manifest { get; } = LoadManifest();
 
     private static Companion[] LoadManifest()

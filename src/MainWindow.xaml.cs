@@ -151,7 +151,7 @@ public partial class MainWindow : Window
 
     private sealed record CachedIcon(DateTime Modified, long Length, ImageSource? Image, string? Error);
     private sealed record Row(string Id, string Name, string State, string Executable, string? Error,
-        ImageSource? Icon, string? IconError, bool Busy, bool IsAdd = false, bool IsInstall = false)
+        ImageSource? Icon, string? IconError, bool Busy, bool IsAdd = false, bool IsInstall = false, string? Description = null, string? CatalogIcon = null)
     {
         public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
         public string StatusLabel => State switch { "running" => "Running", "stopped" => "Stopped", _ => "Status unavailable" };
@@ -605,7 +605,8 @@ public partial class MainWindow : Window
             return new Row(s.Id, s.Name, s.State, path, s.Error, icon.Image, icon.Error, busy);
         }).Concat(CompanionRelease.Manifest
             .Where(item => !entries.Values.Any(app => CompanionRelease.Repository(app) == item.Repository))
-            .Select(item => new Row("", item.Name, "", "", null, null, null, busy, true, true)))
+            .Select(item => new Row("", item.Name, "", "", null, null, null, busy, true, true,
+                item.Description, $"/Nuadha;component/CompanionIcons/{item.Name}.ico")))
           .Append(new Row("", "Add application", "", "", null, null, null, busy, true)).ToArray();
         if (Apps.ItemsSource is not Row[] previous || !previous.SequenceEqual(rows))
             Apps.ItemsSource = rows;
