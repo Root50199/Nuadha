@@ -566,6 +566,9 @@ public partial class MainWindow
                 if (MessageBox.Show(this, "Close Nuadha and install " + newerNuadha + " now?", "Nuadha update",
                     MessageBoxButton.YesNo) != MessageBoxResult.Yes || !await GameplayClear()) return;
                 var installer = new ProcessStartInfo(setup.File) { UseShellExecute = true };
+                installer.ArgumentList.Add("/UPDATE");
+                installer.ArgumentList.Add("/VERYSILENT");
+                installer.ArgumentList.Add("/NORESTART");
                 installer.ArgumentList.Add("/DIR=" + Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
                 if (Process.Start(installer) == null) throw new IOException("Could not start Nuadha setup.");
                 System.Windows.Application.Current.Shutdown();
