@@ -18,7 +18,7 @@ public partial class MainWindow
                 $"external source {(Source ? "enabled" : "missing")}, VM port {Destination}");
     }
 
-    private static async Task<MirrorAdapter[]> GetMirrorAdaptersAsync(bool elevated)
+    private static async Task<MirrorAdapter[]> GetMirrorAdaptersAsync()
     {
         string script = $$"""
             $ErrorActionPreference = 'Stop'
@@ -32,24 +32,7 @@ public partial class MainWindow
             })
             ConvertTo-Json -InputObject $rows -Compress
             """;
-        if (!elevated)
-            return JsonSerializer.Deserialize<MirrorAdapter[]>(await RunWindowsPowerShellAsync(script)) ?? [];
-
-        string result = Path.GetTempFileName();
-        try
-        {
-            string escaped = result.Replace("'", "''");
-            string wrapped = "try { $json = & {" + Environment.NewLine + script + Environment.NewLine +
-                "}; [IO.File]::WriteAllText('" + escaped +
-                "', $json); exit 0 } catch { [IO.File]::WriteAllText('" + escaped +
-                "', $_.Exception.Message); exit 1 }";
-            int exit = await RunElevatedHyperVAsync(wrapped);
-            string output = await File.ReadAllTextAsync(result);
-            if (exit != 0)
-                throw new IOException(string.IsNullOrWhiteSpace(output) ? "Windows could not read the Hyper-V settings." : output);
-            return JsonSerializer.Deserialize<MirrorAdapter[]>(output) ?? [];
-        }
-        finally { File.Delete(result); }
+        return JsonSerializer.Deserialize<MirrorAdapter[]>(await RunWindowsPowerShellAsync(script)) ?? [];
     }
 
     private static async Task ConfigureMirrorAsync(MirrorAdapter target)
@@ -89,10 +72,11 @@ public partial class MainWindow
 
     private static async Task<int> RunElevatedHyperVAsync(string script)
     {
+        if(!IsAdministrator)throw new InvalidOperationException("Restart Nuadha setup as administrator.");
         string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var start = new ProcessStartInfo(WindowsPowerShell)
         {
-            UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
+            UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden,
             Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encoded}"
         };
         using var process = Process.Start(start) ?? throw new IOException("Could not open elevated Windows PowerShell.");

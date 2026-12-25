@@ -9,8 +9,13 @@ internal sealed record AppEntry(string Id, string Name, string Executable, strin
 
 internal sealed class Settings
 {
+    public string? PendingSetup { get; set; }
+    public bool AutoUpdateApps { get; set; }
+    public string RemoteAddress { get; set; } = "";
     public string CompanionSource { get; set; } = "default";
-    public string ProductionAddress { get; set; } = "http://127.0.0.1:8318";
+    internal const string DefaultProduction = "http://127.0.0.1:8318";
+    public string ProductionAddress { get; set; } = DefaultProduction;
+    public bool ProductionConfigured { get; set; }
     public AirgetlamProfile? Airgetlam { get; set; }
     public string AirgetlamExportPairing { get; set; } = "";
     public int Port { get; set; } = 43872;
@@ -18,6 +23,7 @@ internal sealed class Settings
     public string CertificateThumbprint { get; set; } = "";
     public List<AppEntry> Apps { get; set; } = [];
     public bool PartyBuilderCompanionDiscovered { get; set; }
+    public bool DamageCompanionDiscovered { get; set; }
     public bool SimulatorCompanionDiscovered { get; set; }
 }
 
@@ -33,22 +39,29 @@ internal static class SettingsStore
         Directory.CreateDirectory(DirectoryPath);
         if (File.Exists(PathName))
         {
-            var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(PathName), Options)
+            var saved = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(PathName));
+            var settings = saved.Deserialize<Settings>(Options)
                 ?? throw new InvalidDataException("Nuadha settings are empty.");
+            if (settings.PendingSetup == null && settings.CompanionSource == "default" &&
+                !settings.ProductionConfigured && string.IsNullOrEmpty(settings.RemoteAddress) &&
+                !saved.TryGetProperty(nameof(Settings.PendingSetup), out _))
+                settings.PendingSetup = "start";
             Validate(settings);
-            if (DiscoverPartyBuilderCompanion(settings) | DiscoverSimulatorCompanion(settings)) Save(settings);
+            if (DiscoverPartyBuilderCompanion(settings) | DiscoverSimulatorCompanion(settings) | DiscoverDamageCompanion(settings)) Save(settings);
             return settings;
         }
         var created = new Settings
         {
             Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             CertificateThumbprint = "pending",
+            PendingSetup = "start",
             Apps = LoadInitialApps()
         };
         Validate(created);
         created.CertificateThumbprint = CreateCertificate();
         DiscoverPartyBuilderCompanion(created);
         DiscoverSimulatorCompanion(created);
+        DiscoverDamageCompanion(created);
         Save(created);
         return created;
     }
@@ -71,6 +84,23 @@ internal static class SettingsStore
         settings.PartyBuilderCompanionDiscovered = true;
         return true;
     }
+    private static bool DiscoverDamageCompanion(Settings settings)
+    {
+        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "MidirTL", "release", "MidirTL.exe"));
+        if (!File.Exists(path)) return false;
+        var legacy = settings.Apps.FindIndex(app => Path.GetFileName(app.Executable).Equals("MabiDamage.exe", StringComparison.OrdinalIgnoreCase));
+        if (settings.Apps.Any(app => Path.GetFileName(app.Executable).Equals("MidirTL.exe", StringComparison.OrdinalIgnoreCase))) return false;
+        if (legacy >= 0)
+        {
+            var old = settings.Apps[legacy];
+            settings.Apps[legacy] = old with { Name = "MidirTL", Executable = path };
+        }
+        else if (settings.DamageCompanionDiscovered) return false;
+        else settings.Apps.Add(new AppEntry(Guid.NewGuid().ToString("N"), "MidirTL", path, ""));
+        settings.DamageCompanionDiscovered = true;
+        return true;
+    }
+
     private static bool DiscoverSimulatorCompanion(Settings settings)
     {
         if (settings.SimulatorCompanionDiscovered) return false;

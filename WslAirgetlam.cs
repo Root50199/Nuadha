@@ -16,10 +16,10 @@ internal sealed record AirgetlamProfile(string Catalog = "", string Opcodes = ""
             : Catalog;
         if (string.IsNullOrWhiteSpace(catalog))
             throw new InvalidOperationException("Select a game dump or compiled catalog in Airgetlam settings.");
-        return [Local(catalog, true), Local(Opcodes), Local(PrivateSeed), Local(GeneralSeed)];
+        return [Local(catalog, true), Local(Opcodes), "-", "-"];
     }
 
-    private static string Local(string path, bool allowDirectory = false)
+    internal static string Local(string path, bool allowDirectory = false)
     {
         if (string.IsNullOrWhiteSpace(path)) return "-";
         if (!Path.IsPathFullyQualified(path) || !char.IsAsciiLetter(path[0]) || path[1] != ':' ||
@@ -68,7 +68,13 @@ internal static class WslAirgetlam
         app=$PWD/airgetlam
         [[ -x $app ]] || die 'Install the Linux binary in /opt/airgetlam first.'
         root=/var/lib/nuadha-airgetlam
-        mkdir -p "$root"
+        if [[ -e .nuadha-release ]]; then
+            user=nuadha-airgetlam
+            [[ $(id -u "$user") != 0 && $(stat -c %U "$root") == "$user" ]] || die 'Invalid parser account.'
+            export HOME="$root"
+        else
+            mkdir -p "$root"
+        fi
         pid=
         for p in /proc/[0-9]*/exe; do
             [[ $(readlink "$p" || true) == "$app" ]] || continue
@@ -79,6 +85,43 @@ internal static class WslAirgetlam
               die 'Another Airgetlam viewer is running in Debian.'
             pid=${dir##*/}
         done
+        if [[ -e .nuadha-release && $1 != stop ]]; then
+            if (( EUID == 0 )); then
+                exec 9<.install-lock
+                flock -n -s 9 || die 'Parser update in progress.'
+                [[ -z $pid ]] || die 'Stop the Debian viewer first.'
+                caps=-all
+                if [[ $1 == launch ]]; then caps=-all,+net_raw; fi
+                exec /usr/bin/setpriv --reuid="$user" --regid="$user" --clear-groups --no-new-privs --bounding-set="$caps" --inh-caps="$caps" --ambient-caps="$caps" /bin/bash -c "$BASH_EXECUTION_STRING" "$0" "$@"
+
+            fi
+        fi
+        if [[ $1 == history ]]; then
+            [[ -z $pid ]] || die 'Stop the Debian viewer first.'
+            case $2 in
+                private) db=me.sqlite ;;
+                general) db=general.sqlite ;;
+                *) die 'Invalid role.' ;;
+            esac
+            stage=$(mktemp -d "$root/import.XXXXXXXX")
+            trap 'rm -f "$stage/helper" "$stage/source"; rmdir "$stage"' EXIT
+            input=
+            if [[ $3 == merge ]]; then
+                src=$(wslpath -u "$4")
+                [[ -f $src && ! -e $src-wal && ! -e $src-journal ]] || die 'Use a closed SQLite snapshot.'
+                input=$stage/source
+                cp -- "$src" "$input"
+            fi
+            helper=./nuadha-history
+            if [[ ${5:-} == bundled ]]; then
+                helper=$stage/helper
+                cat > "$helper"
+                [[ $(stat -c %s "$helper") == "$6" ]] || die 'Database helper transfer incomplete.'
+                chmod 700 "$helper"
+            fi
+            "$helper" "$2" "$3" "$root/$db" "$input"
+            exit 0
+        fi
         if [[ $1 == stop ]]; then
             [[ -n $pid ]] || exit 0
             [[ $(readlink "/proc/$pid/exe") == "$app" ]] || die 'Viewer process changed.'
@@ -104,20 +147,6 @@ internal static class WslAirgetlam
                 cp -- "$(wslpath -u "$3")" "$stage/ops.txt"
                 [[ -s $stage/ops.txt && $(stat -c %s "$stage/ops.txt") -le 1048576 ]] || die 'Invalid opcode file size.'
             fi
-            seed() {
-                [[ $1 != - && ! -e $root/$2 ]] || return 0
-                local source
-                source=$(wslpath -u "$1")
-                [[ ! -e $source-wal && ! -e $source-journal ]] || die 'Use a closed SQLite snapshot.'
-                cp -- "$source" "$stage/$2"
-                [[ $(head -c 15 "$stage/$2") == 'SQLite format 3' &&
-                   $(od --endian=big -An -tu4 -j68 -N4 "$stage/$2" | tr -d ' ') == "$3" ]] || die "Wrong database type for $2."
-            }
-            seed "$4" me.sqlite 1095520329
-            seed "$5" general.sqlite 1095520327
-            for db in me.sqlite general.sqlite; do
-                if [[ -e $stage/$db ]]; then ln "$stage/$db" "$root/$db"; fi
-            done
             mv -f "$stage/catalog.json" "$root/catalog.json"
             if [[ -e $stage/ops.txt ]]; then mv -f "$stage/ops.txt" "$root/ops.txt"; fi
             exit 0
@@ -141,17 +170,70 @@ internal static class WslAirgetlam
         foreach (string part in new[] { "-d", "Debian", "-u", "root", "--exec", "/bin/bash", "-c",
                      Guest.Replace("\r", ""), "nuadha" }.Concat(args))
             info.ArgumentList.Add(part);
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AIRGETLAM_SENTRY_DSN")))
+            info.Environment["WSLENV"] = string.Join(":", new[] { Environment.GetEnvironmentVariable("WSLENV"), "AIRGETLAM_SENTRY_DSN/u" }
+                .Where(v => !string.IsNullOrWhiteSpace(v)));
         return info;
     }
 
     private static async Task RunAsync(params string[] args)
     {
-        using var p = Process.Start(Command(args)) ?? throw new IOException("WSL did not start.");
+        using var helper = args[0]=="history" ? typeof(WslAirgetlam).Assembly.GetManifestResourceStream("Nuadha.History") : null;
+        var command=Command(args);
+        if(helper!=null){
+            command.RedirectStandardInput=true;
+            command.ArgumentList.Add("bundled");
+            command.ArgumentList.Add(helper.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        using var p = Process.Start(command) ?? throw new IOException("WSL did not start.");
         var errors = p.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        if(helper!=null){
+            try { await helper.CopyToAsync(p.StandardInput.BaseStream); }
+            catch(IOException) when(p.HasExited && p.ExitCode!=0) { throw new IOException(await errors); }
+            finally { p.StandardInput.Close(); }
+        }
+        // Never relaunch the viewer while a maintenance job is still writing.
+        using var timeout = new CancellationTokenSource(args[0] == "history" ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(3));
         try { await p.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { throw new IOException("Timed out waiting for Debian."); }
         if (p.ExitCode != 0) throw new IOException("WSL: " + (await errors).Trim());
+    }
+
+    internal static async Task MaintainAsync(string role, string? file, AirgetlamProfile profile, AppDiagnostics diagnostics, Action<string>? report = null)
+    {
+        if (role is not ("private" or "general")) throw new ArgumentException(nameof(role));
+        var source = file == null ? "-" : AirgetlamProfile.Local(file);
+        report?.Invoke("Checking WSL viewer status...");
+        var state = await StatusAsync();
+        if (state.State == "unknown") throw new IOException("Cannot verify WSL viewer status.");
+        bool restart = state.State == "running";
+        if (restart)
+        {
+            profile.Sources(GameDataSettings.Load());
+            report?.Invoke("Stopping the WSL viewer...");
+            await ControlAsync("stop", profile, diagnostics);
+        }
+        Exception? failure = null;
+        try
+        {
+            report?.Invoke(file == null ? $"Purging {role} history..." : $"Merging and checking {role} history...");
+            await RunAsync("history", role, file == null ? "purge" : "merge", source);
+        }
+        catch (Exception ex) { failure = ex; }
+        if (restart)
+        {
+            try
+            {
+                report?.Invoke("Restarting the WSL viewer...");
+                var result = await ControlAsync("start", profile, diagnostics);
+                if (result.Error != null) throw new IOException(result.Error);
+            }
+            catch (Exception ex)
+            {
+                throw new IOException((failure?.Message ?? "Database updated.") + " Restart problem: " + ex.Message);
+            }
+        }
+        if (failure != null) throw failure;
     }
 
     internal static async Task<AppStatus> ControlAsync(string action, AirgetlamProfile profile, AppDiagnostics diagnostics)
@@ -182,12 +264,17 @@ internal static class WslAirgetlam
             if (!profile.ResumeCapture) return current;
             try
             {
-                using var state = JsonDocument.Parse(await Http.GetStringAsync("api/v2/state"));
-                if (!state.RootElement.GetProperty("active").GetBoolean())
+                async Task<bool> Capturing()
+                {
+                    using var connection = JsonDocument.Parse(await Http.GetStringAsync("api/v2/connection"));
+                    return connection.RootElement.GetProperty("running").GetBoolean();
+                }
+                if (!await Capturing())
                 {
                     using var response = await Http.PostAsync("api/v2/capture", null);
+                    if (response.StatusCode == HttpStatusCode.Conflict && await Capturing()) return current;
                     if (!response.IsSuccessStatusCode)
-                        return current with { Error = "Viewer running. Check pktmon0 and capture settings. " + await response.Content.ReadAsStringAsync() };
+                        return current with { Error = "Viewer running. Check the selected Windows adapter and capture settings. " + await response.Content.ReadAsStringAsync() };
                 }
                 return current;
             }

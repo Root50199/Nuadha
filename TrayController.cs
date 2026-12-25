@@ -9,6 +9,13 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.NotifyIcon icon;
     private readonly System.Drawing.Icon image;
     private WindowState restoreState;
+    private bool restoring;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hwnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hwnd, int command);
 
     internal TrayController(Window window)
     {
@@ -27,6 +34,7 @@ internal sealed class TrayController : IDisposable
 
     private void StateChanged(object? sender, EventArgs e)
     {
+        if (restoring) return;
         if (window.WindowState == WindowState.Minimized)
         {
             icon.Visible = true;
@@ -41,8 +49,23 @@ internal sealed class TrayController : IDisposable
 
     internal void Restore()
     {
-        if (window.WindowState == WindowState.Minimized) window.WindowState = restoreState;
-        if (!window.IsVisible) window.Show();
+        if (restoring) return;
+        restoring = true;
+        try
+        {
+            var target = restoreState;
+            if (!window.IsVisible)
+            {
+                window.ShowActivated = true;
+                window.Show();
+            }
+            // A hidden WPF window can report Normal while its HWND is still minimized.
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (IsIconic(handle)) ShowWindow(handle, 9); // SW_RESTORE
+            if (window.WindowState != target) window.WindowState = target;
+            icon.Visible = false;
+        }
+        finally { restoring = false; }
         window.Activate();
     }
 

@@ -15,9 +15,33 @@ internal sealed partial class AppManager(Settings settings, string? diagnosticsD
     private readonly SemaphoreSlim operations = new(1, 1);
     internal AppDiagnostics Diagnostics { get; } = new(diagnosticsDirectory);
 
+    internal void SetAutoUpdates(bool enabled)
+    {
+        lock (gate)
+        {
+            bool previous = settings.AutoUpdateApps;
+            settings.AutoUpdateApps = enabled;
+            try { SettingsStore.Save(settings); }
+            catch { settings.AutoUpdateApps = previous; throw; }
+        }
+    }
+
     internal AppEntry[] Entries()
     {
         lock (gate) return settings.Airgetlam is null ? settings.Apps.ToArray() : [.. settings.Apps, WslAirgetlam.Entry];
+    }
+
+    internal async Task MaintainHistoryAsync(string role, string? file, Action<string>? report = null)
+    {
+        report?.Invoke("Waiting for database access...");
+        await operations.WaitAsync();
+        try
+        {
+            AirgetlamProfile profile;
+            lock (gate) profile = settings.Airgetlam ?? throw new InvalidOperationException("Add the WSL viewer first.");
+            await WslAirgetlam.MaintainAsync(role, file, profile, Diagnostics, report);
+        }
+        finally { operations.Release(); }
     }
 
     internal void ConfigureAirgetlam(AirgetlamProfile? profile)
@@ -64,6 +88,8 @@ internal sealed partial class AppManager(Settings settings, string? diagnosticsD
         }
     }
 
+    internal AppStatus[] CompanionStatuses() => Entries().Where(entry => entry.Id != WslAirgetlam.Id).Select(Status).ToArray();
+
     internal AppStatus[] Statuses() => Entries().Select(entry => entry.Id == WslAirgetlam.Id
         ? WslAirgetlam.StatusAsync().GetAwaiter().GetResult() : Status(entry)).ToArray();
 
@@ -76,6 +102,51 @@ internal sealed partial class AppManager(Settings settings, string? diagnosticsD
                 processes.Select(p => p.Id).ToArray(), error);
         }
         finally { processes.ForEach(p => p.Dispose()); }
+    }
+
+    internal static string UpdateState(AppEntry entry) => Status(entry).State;
+
+    internal async Task InstallReleaseAsync(AppEntry entry, string stage, bool restartApproved)
+    {
+        await operations.WaitAsync();
+        try
+        {
+            if (!Entries().Contains(entry) || CompanionRelease.Repository(entry) == null)
+                throw new InvalidOperationException("Application configuration changed.");
+            var state = Status(entry).State;
+            if (state != "stopped" && !(state == "running" && restartApproved))
+                throw new InvalidOperationException("Close the app before updating.");
+            bool resume = state == "running";
+            string backup = entry.Executable + ".previous";
+            if (resume) await ControlLockedAsync(entry.Id, "stop");
+            try
+            {
+                if (Status(entry).State != "stopped") throw new IOException("App is still running.");
+                File.Replace(stage, entry.Executable, backup);
+            }
+            catch
+            {
+                if (resume) await ControlLockedAsync(entry.Id, "start");
+                throw;
+            }
+            if (!resume) return;
+            try
+            {
+                await ControlLockedAsync(entry.Id, "start");
+                await Task.Delay(1800);
+                if (Status(entry).State != "running") throw new IOException("Updated app did not stay open.");
+            }
+            catch
+            {
+                if (Status(entry).State == "stopped")
+                {
+                    File.Replace(backup, entry.Executable, null);
+                    await ControlLockedAsync(entry.Id, "start");
+                }
+                throw;
+            }
+        }
+        finally { operations.Release(); }
     }
 
     internal async Task<AppStatus> ControlAsync(string id, string action)

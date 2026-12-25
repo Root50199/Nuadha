@@ -1,19 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Version>1.0.1</Version>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- WPF's mixed-mode DirectWriteForwarder must load from disk. -->
+    <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>Nuadha.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <None Update="Update-GameDump.ps1;Update-GameData.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Resource Include="NuadhaPortrait.png" />
+    <Resource Include="HyperVGuide\*.png" />
+    <None Update="Update-GameDump.ps1;Update-GameData.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <Compile Remove="Tests\**\*.cs" />
     <Compile Remove="Client\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../Airgetlam/build/admin/nuadha-history" LogicalName="Nuadha.History" Condition="Exists('../Airgetlam/build/admin/nuadha-history')" />
+    <EmbeddedResource Include="PacketFeed.py" LogicalName="Nuadha.PacketFeed.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Sentry" Version="7.1.0" ExcludeAssets="build;buildTransitive;analyzers" />
   </ItemGroup>
 </Project>

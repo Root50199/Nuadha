@@ -6,96 +6,149 @@ namespace Nuadha;
 
 public partial class MainWindow
 {
-    private void AirgetlamSettingsClicked(object sender, RoutedEventArgs e)
+    private void AddAirgetlamSettings(StackPanel panel, Window dialog, StackPanel advanced)
     {
+        StackPanel Section(string title, StackPanel? parent = null)
+        {
+            var body = new StackPanel { Margin = new Thickness(8) };
+            (parent ?? panel).Children.Add(new Expander { Header = title, Content = body, Margin = new Thickness(0, 10, 0, 0) });
+            return body;
+        }
+        void Note(StackPanel body, string text) => body.Children.Add(new TextBlock
+            { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) });
         var profile = settings.Airgetlam ?? new AirgetlamProfile();
-        var panel = new StackPanel { Margin = new Thickness(18) };
-        var dialog = new Window
+        var general = Section("General - Airgetlam (WSL 2)");
+        var resume = new CheckBox { Content = "Start capture automatically when the WSL viewer starts", IsChecked = profile.ResumeCapture };
+        general.Children.Add(resume);
+        var backup = Section("Backup & Restore - Airgetlam (WSL 2)");
+        Note(backup, "Export saves a snapshot. Merge adds missing records and uses newer observations. Private snapshots require the matching installation key. Use only trusted files.");
+        Note(backup, "Merge and purge briefly stop a running WSL viewer. Capture may miss packets. Export a backup first.");
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var progress = new ProgressBar { Height = 8, Margin = new Thickness(0, 6, 0, 4), Visibility = Visibility.Collapsed };
+        bool busy = false;
+        dialog.Closing += (_, e) => e.Cancel |= busy;
+        foreach (string role in new[] { "private", "general" })
         {
-            Owner = this, Title = "Airgetlam · Debian WSL 2", Width = 640,
-            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = panel
-        };
-        void Note(string text) => panel.Children.Add(new TextBlock
-            { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 5) });
-        TextBox Field(string label, string value, string filter)
-        {
-            Note(label);
-            var row = new DockPanel();
-            var box = new TextBox { Text = value, VerticalContentAlignment = VerticalAlignment.Center };
-            var pick = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(8, 3, 8, 3) };
-            pick.Click += (_, _) =>
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            backup.Children.Add(row);
+            row.Children.Add(new TextBlock { Text = role == "private" ? "Private history" : "General history", Width = 140, VerticalAlignment = VerticalAlignment.Center });
+            foreach (string action in role == "general" ? new[] { "Export", "Merge", "Update", "Purge" } : new[] { "Export", "Merge", "Purge" })
             {
-                var file = new OpenFileDialog { Filter = filter };
-                if (file.ShowDialog(dialog) == true) box.Text = file.FileName;
-            };
-            DockPanel.SetDock(pick, Dock.Right);
-            row.Children.Add(pick);
-            row.Children.Add(box);
-            panel.Children.Add(row);
+                var button = new Button { Content = action + "...", Margin = new Thickness(3), MinWidth = 90, Padding = new Thickness(6,4,6,4) };
+                row.Children.Add(button);
+                button.Click += async (_, _) =>
+                {
+                    string? file = null;
+                    if (action == "Export")
+                    {
+                        var picker = new SaveFileDialog { FileName = AirgetlamDatabaseExport.FileName(role), DefaultExt = ".sqlite", Filter = "SQLite snapshot|*.sqlite" };
+                        if (picker.ShowDialog(dialog) != true) return;
+                        file = picker.FileName;
+                    }
+                    else
+                    {
+                        bool purge = action == "Purge";
+                        if (!purge && action != "Update")
+                        {
+                            var picker = new OpenFileDialog { Filter = "SQLite snapshot|*.sqlite;*.db" };
+                            if (picker.ShowDialog(dialog) != true) return;
+                            file = picker.FileName;
+                        }
+                        string question = purge
+                            ? $"Permanently delete ALL current {role} history in Debian? This cannot be undone. " +
+                              (role == "private" ? "This includes inventory, auctions and saved game state." : "Public profiles may reappear from private history.")
+                            : action == "Update" ? "Download the general database from Airgetlam Releases and merge newer observations into Debian? Existing newer records are kept."
+                            : $"Merge this file into WSL {role} history?\n{file}";
+                        if (MessageBox.Show(dialog, question + "\n\nA running viewer will restart and may miss packets.",
+                            action + " " + role + " history", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                    }
+                    busy = true;
+                    var locked = panel.Children.Cast<UIElement>()
+                        .Where(c => c.IsEnabled && (c as Expander)?.Content != backup)
+                        .Concat(backup.Children.OfType<StackPanel>()).ToList();
+                    foreach (var control in locked) control.IsEnabled = false;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                    string stage = $"{action} in progress for {role} history...";
+                    void Render() => result.Text = $"{stage}    |    Elapsed {(int)clock.Elapsed.TotalMinutes:00}:{clock.Elapsed.Seconds:00}";
+                    void Report(string message, double? percent)
+                    {
+                        stage = message;
+                        progress.IsIndeterminate = percent == null;
+                        progress.Value = percent ?? 0;
+                        Render();
+                    }
+                    void Step(string message) => Report(message, null);
+                    progress.Visibility = Visibility.Visible;
+                    Step(stage);
+                    timer.Tick += (_, _) => Render();
+                    timer.Start();
+                    result.BringIntoView();
+                    try
+                    {
+                        if (action == "Export")
+                            await AirgetlamDatabaseExport.SaveAsync(AirgetlamDatabaseExport.PairingPath(settings.AirgetlamExportPairing), role, file!, CancellationToken.None);
+                        else if (action == "Update")
+                        {
+                            var seed = await ParserRelease.GeneralSeed(Report)
+                                ?? throw new System.IO.IOException("This release has no general database.");
+                            await manager.MaintainHistoryAsync("general", seed.File, Step);
+                        }
+                        else await manager.MaintainHistoryAsync(role, file, Step);
+                        Step($"{action} complete for {role} history.");
+                    }
+                    catch (Exception ex) { result.Text = ex.Message; }
+                    finally
+                    {
+                        timer.Stop();
+                        progress.IsIndeterminate = false;
+                        progress.Visibility = Visibility.Collapsed;
+                        foreach (var control in locked) control.IsEnabled = true;
+                        busy = false;
+                        Refresh();
+                    }
+                };
+            }
+        }
+        backup.Children.Add(progress);
+        backup.Children.Add(result);
+        var developer = Section("Developer settings", advanced);
+        Note(developer, "Leave blank to use the game dump, built-in opcodes and automatic export pairing.");
+        TextBox Field(string title, string value)
+        {
+            Note(developer, title);
+            var box = new TextBox { Text = value };
+            developer.Children.Add(box);
             return box;
         }
-        var game = GameDataSettings.Load();
-        string dump = string.IsNullOrWhiteSpace(game.DumpRoot) ? game.DumpLocation : game.DumpRoot;
-        Note("Nuadha runs /opt/airgetlam/airgetlam inside Debian. The local viewer uses port 18317. " +
-             "Launch or restart the viewer to apply saved changes.");
-        Note("Leave the catalog blank to use the game dump with icons. JSON catalogs omit icons.\n" +
-             (string.IsNullOrWhiteSpace(dump) ? "No game dump configured." : dump));
-        var data = Field("Compiled game catalog override (.json) or game dump folder", profile.Catalog, "Game catalog|*.json");
-        var ops = Field("Opcode catalog (optional)", profile.Opcodes, "Opcode list|*.txt");
-        Note("Debian stores private and general history separately in /var/lib/nuadha-airgetlam. " +
-             "Blank fields create empty databases on first use. Standalone snapshots only seed missing files. Existing history is never replaced.");
-        var me = Field("Private seed for me.sqlite", profile.PrivateSeed, "SQLite snapshot|*.sqlite;*.db");
-        var general = Field("General seed for general.sqlite", profile.GeneralSeed, "SQLite snapshot|*.sqlite;*.db");
-        var pairing = Field("Airgetlam export pairing file", settings.AirgetlamExportPairing, "Airgetlam pairing|*.json");
-        var exports = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        foreach (var role in new[] { "private", "general" })
+        var catalog = Field("Game catalog or dump folder", profile.Catalog);
+        var ops = Field("Opcode catalog", profile.Opcodes);
+        var pairing = Field("Export pairing file", settings.AirgetlamExportPairing);
+        void Persist()
         {
-            var export = new Button { Content = $"Export {role} database", Margin = new Thickness(0, 0, 8, 0),
-                Padding = new Thickness(8, 4, 8, 4) };
-            export.Click += async (_, _) =>
-            {
-                var saveFile = new SaveFileDialog { FileName = AirgetlamDatabaseExport.FileName(role),
-                    AddExtension = true, DefaultExt = ".sqlite", Filter = "SQLite snapshot|*.sqlite" };
-                if (saveFile.ShowDialog(dialog) != true) return;
-                exports.IsEnabled = false;
-                try
-                {
-                    string configured = pairing.Text.Trim();
-                    await AirgetlamDatabaseExport.SaveAsync(AirgetlamDatabaseExport.PairingPath(configured),
-                        role, saveFile.FileName, CancellationToken.None);
-                    settings.AirgetlamExportPairing = configured;
-                    SettingsStore.Save(settings);
-                    MessageBox.Show(dialog, "Database snapshot saved.", "Airgetlam export");
-                }
-                catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Airgetlam export failed"); }
-                finally { exports.IsEnabled = true; }
-            };
-            exports.Children.Add(export);
-        }
-        panel.Children.Add(exports);
-        var resume = new CheckBox { Content = "Start capture with the viewer’s saved interface (requires a running feed)",
-            IsChecked = profile.ResumeCapture, Margin = new Thickness(0, 16, 0, 12) };
-        panel.Children.Add(resume);
-        var save = new Button { Content = settings.Airgetlam is null ? "Add WSL viewer" : "Save settings",
-            Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
-        save.Click += (_, _) =>
-        {
+            var prior = settings.AirgetlamExportPairing;
             try
             {
-                var next = new AirgetlamProfile(data.Text.Trim(), ops.Text.Trim(), me.Text.Trim(),
-                    general.Text.Trim(), resume.IsChecked == true);
-                next.Sources(game);
+                var next = (settings.Airgetlam ?? profile) with { Catalog = catalog.Text.Trim(), Opcodes = ops.Text.Trim(), ResumeCapture = resume.IsChecked == true };
+                if (next == (settings.Airgetlam ?? profile) && prior == pairing.Text.Trim()) return;
+                if (next.Catalog != (settings.Airgetlam ?? profile).Catalog || next.Opcodes != (settings.Airgetlam ?? profile).Opcodes)
+                {
+                    AirgetlamProfile.Local(next.Catalog, true);
+                    AirgetlamProfile.Local(next.Opcodes);
+                }
+                settings.AirgetlamExportPairing = pairing.Text.Trim();
                 manager.ConfigureAirgetlam(next);
-                dialog.DialogResult = true;
+                Refresh();
             }
-            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Cannot save Airgetlam settings"); }
-        };
-        panel.Children.Add(save);
-        if (dialog.ShowDialog() == true)
-        {
-            Status.Text = "Airgetlam settings saved. Launch or restart the WSL viewer to apply.";
-            Refresh();
+            catch (Exception ex)
+            {
+                settings.AirgetlamExportPairing = prior;
+                MessageBox.Show(dialog, ex.Message, "Could not save viewer settings");
+            }
         }
+        resume.Click += (_, _) => Persist();
+        foreach (var field in new[] { catalog, ops, pairing })
+            field.LostKeyboardFocus += (_, _) => Persist();
+        dialog.Closing += (_, _) => Persist();
     }
 }

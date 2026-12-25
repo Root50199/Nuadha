@@ -14,19 +14,91 @@ internal static class ViewerUpdates
 
     internal static bool Valid(string? value) => value is not null && Regex.IsMatch(value, @"\A[0-9a-f]{40}\z");
 
+    internal static IEnumerable<(string Key,string Name,string Address)> Sources(Settings s)
+    {
+        if (s.Airgetlam != null || s.CompanionSource == "wsl")
+            yield return ("wsl","WSL 2",WslAirgetlam.Viewer.TrimEnd('/'));
+        if (s.ProductionConfigured || s.CompanionSource == "production" || s.ProductionAddress != Settings.DefaultProduction)
+            yield return ("production","Production VM",s.ProductionAddress.TrimEnd('/'));
+        if (s.RemoteAddress.Length > 0)
+            yield return ("remote","Separate machine",s.RemoteAddress.TrimEnd('/'));
+    }
+
+    internal const string Releases = "https://github.com/Root50199/Airgetlam-Releases/releases/latest";
+    internal static readonly HttpClient Public = new() { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 2_000_000 };
+    static ViewerUpdates() => Public.DefaultRequestHeaders.UserAgent.ParseAdd("Nuadha/1.0");
+    private static readonly Dictionary<string,(DateTime Until,string? Data)> cache = new();
+    internal static void ClearCache() => cache.Clear();
+    internal static async Task<string?> LatestRelease(string repo)
+    {
+        if (cache.TryGetValue(repo,out var hit) && hit.Until > DateTime.UtcNow) return hit.Data;
+        using var response = await Public.GetAsync($"https://api.github.com/repos/Root50199/{repo}/releases/latest");
+        string? data = null;
+        if (response.StatusCode != System.Net.HttpStatusCode.NotFound)
+        {
+            response.EnsureSuccessStatusCode();
+            data = await response.Content.ReadAsStringAsync();
+        }
+        cache[repo] = (DateTime.UtcNow.AddMinutes(15),data);
+        return data;
+    }
+
+    internal static (string Tag,string Revision) ReleaseInfo(string data)
+    {
+        using var doc = JsonDocument.Parse(data);
+        var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+        var match = Regex.Match(doc.RootElement.GetProperty("body").GetString() ?? "",
+            @"\bbuilt from\s+" + "\u0060?" + @"([a-f0-9]{7,40})\b",RegexOptions.IgnoreCase);
+        if (!match.Success || !Regex.IsMatch(tag,@"\Av?\d+\.\d+\.\d+\z"))
+            throw new InvalidDataException("The release lacks a comparable build ID. Check the release notes before updating.");
+        return (tag,match.Groups[1].Value.ToLowerInvariant());
+    }
+
+    internal static async Task<bool> Matches(string address,string revision)
+    {
+        using var doc = JsonDocument.Parse(await Local.GetStringAsync(address + "/api/v2/"));
+        if (!doc.RootElement.TryGetProperty("build_revision",out var id) || !Valid(id.GetString()))
+            throw new InvalidDataException("Unknown Airgetlam build. Check the viewer address and build in Web UI.");
+        return id.GetString()!.StartsWith(revision,StringComparison.Ordinal);
+    }
+
+    internal static string Help(Exception e, bool viewer = false) => e switch
+    {
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests } when !viewer =>
+            "GitHub limited access. Wait up to an hour and retry.",
+        HttpRequestException or OperationCanceledException when viewer =>
+            "Airgetlam did not respond. Start the viewer and check the source address. " + e.Message,
+        HttpRequestException or OperationCanceledException =>
+            "Cannot reach GitHub. Check internet access to api.github.com and retry. " + e.Message,
+        JsonException when viewer => "Unexpected viewer response. Check the source address in Web UI.",
+        JsonException => "Unreadable release information. Retry or check the GitHub releases page.",
+        FileNotFoundException => "App file missing. Check the installed path or add the app again.",
+        UnauthorizedAccessException => "Check write permissions for the installation folder. " + e.Message,
+        _ => e.Message
+    };
+
     internal static async Task<string> LatestAsync()
+    {
+        var head = await Github("Airgetlam/commits/main", ".sha");
+        if (!Valid(head)) throw new IOException("Invalid Airgetlam revision.");
+        return head;
+    }
+
+    internal static async Task<string> Github(string path, string filter)
     {
         var gh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI", "gh.exe");
         if (!File.Exists(gh)) throw new InvalidOperationException("Install GitHub CLI and sign in to check private builds.");
         var info = new ProcessStartInfo(gh)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            ArgumentList = { "api", "--hostname", "github.com", "repos/Root50199/Airgetlam/commits/main", "--jq", ".sha" }
+            ArgumentList = { "api", "--hostname", "github.com", "repos/Root50199/" + path, "--jq", filter }
         };
         info.Environment["GH_PROMPT_DISABLED"] = "1";
         using var process = Process.Start(info) ?? throw new IOException("Unable to start GitHub CLI.");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
+        using var outputReader = process.StandardOutput;
+        var output = outputReader.ReadToEndAsync();
+        using var errorsReader = process.StandardError;
+        var errors = errorsReader.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException)
@@ -36,8 +108,8 @@ internal static class ViewerUpdates
         }
         await errors;
         string head = (await output).Trim();
-        if (process.ExitCode != 0 || !Valid(head))
-            throw new IOException("Could not read Airgetlam main. Check GitHub CLI sign-in and repository access.");
+        if (process.ExitCode != 0)
+            throw new IOException("Could not check GitHub. Check CLI sign-in and repository access.");
         return head;
     }
 
@@ -51,6 +123,7 @@ internal static class ViewerUpdates
             umask 077
             export HOME=/root CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local
             cd /opt/airgetlam
+            [[ ! -e .nuadha-release ]] || { echo "Use the installation wizard for release updates." >&2; exit 1; }
             [[ -x ./airgetlam ]]
             pid=$(pgrep -x airgetlam)
             [[ $(readlink "/proc/$pid/exe") == "$PWD/airgetlam" ]]
@@ -91,20 +164,24 @@ internal static class ViewerUpdates
             };
             info.Environment["GH_PROMPT_DISABLED"] = "1";
             using var download = Process.Start(info) ?? throw new IOException("GitHub CLI unavailable.");
-            var errors = download.StandardError.ReadToEndAsync();
+            using var archiveReader = download.StandardOutput;
+            using var errorsReader = download.StandardError;
+            var errors = errorsReader.ReadToEndAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             try
             {
                 await using (var file = File.Create(archive))
-                    await download.StandardOutput.BaseStream.CopyToAsync(file, timeout.Token);
+                    await archiveReader.BaseStream.CopyToAsync(file, timeout.Token);
                 await download.WaitForExitAsync(timeout.Token);
             }
             finally { if (!download.HasExited) download.Kill(); }
             await errors;
             if (download.ExitCode != 0) throw new IOException("Could not fetch the private source archive.");
             using var build = Process.Start(GuestBuild(head, archive)) ?? throw new IOException("Cannot launch Debian.");
-            var stdout = build.StandardOutput.ReadToEndAsync();
-            var stderr = build.StandardError.ReadToEndAsync();
+            using var stdoutReader = build.StandardOutput;
+            var stdout = stdoutReader.ReadToEndAsync();
+            using var stderrReader = build.StandardError;
+            var stderr = stderrReader.ReadToEndAsync();
             await build.WaitForExitAsync();
             string output = await stdout;
             string error = await stderr;
@@ -176,6 +253,69 @@ internal static class ViewerUpdates
     }
 }
 
+// Release contract: portable, single-file Windows executable with matching version and GitHub digest.
+internal sealed record CompanionRelease(AppEntry Entry, Version Version, long Asset, string Digest)
+{
+    internal static string? Repository(AppEntry app) => Path.GetFileName(app.Executable).ToLowerInvariant() switch
+    {
+        "tuantimer.exe" => "TuanTimer", "looted.exe" => "Looted", "mabistonks.exe" => "MabiStonks",
+        "mabicharactersimulator.exe" => "MabinogiCharacterSimulator", "mabipartybuildercompanion.exe" => "Mabi-Content-Party-Builder", _ => null
+    };
+
+    internal static Version ParseVersion(string raw)
+    {
+        if (!Version.TryParse(raw.TrimStart('v','V').Split('+')[0], out var value))
+            throw new InvalidDataException("Missing numeric release version.");
+        return new Version(value.Major,value.Minor,Math.Max(0,value.Build),Math.Max(0,value.Revision));
+    }
+
+    private static Version Installed(string path) =>
+        ParseVersion(FileVersionInfo.GetVersionInfo(path).FileVersion ?? "");
+
+    internal static async Task<CompanionRelease?> Find(AppEntry app)
+    {
+        string repo = Repository(app)!;
+        string? data = await ViewerUpdates.LatestRelease(repo);
+        if (data == null) return null;
+        using var doc = JsonDocument.Parse(data);
+        var version = ParseVersion(doc.RootElement.GetProperty("tag_name").GetString()!);
+        if (version <= Installed(app.Executable)) return null;
+        var file = Path.GetFileName(app.Executable);
+        var asset = doc.RootElement.GetProperty("assets").EnumerateArray().SingleOrDefault(a =>
+            string.Equals(a.GetProperty("name").GetString(),file,StringComparison.OrdinalIgnoreCase));
+        if (asset.ValueKind != JsonValueKind.Object || !asset.TryGetProperty("digest", out var hash) ||
+            hash.GetString() is not string digest || !Regex.IsMatch(digest, @"\Asha256:[a-f0-9]{64}\z"))
+            throw new InvalidDataException($"Release {version} needs a portable {file} with a GitHub SHA-256 digest.");
+        return new(app, version, asset.GetProperty("id").GetInt64(), digest[7..]);
+    }
+
+    internal async Task Install(AppManager manager, bool restart)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"https://api.github.com/repos/Root50199/{Repository(Entry)}/releases/assets/{Asset}");
+        request.Headers.Accept.ParseAdd("application/octet-stream");
+        string stage = Entry.Executable + "." + Guid.NewGuid().ToString("N") + ".exe";
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            using var response = await ViewerUpdates.Public.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+            response.EnsureSuccessStatusCode();
+            await using (var output = new FileStream(stage,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,81920,true))
+            {
+                await response.Content.CopyToAsync(output,timeout.Token);
+                output.Position = 0;
+                var hash = await System.Security.Cryptography.SHA256.HashDataAsync(output,timeout.Token);
+                if (Convert.ToHexStringLower(hash) != Digest)
+                    throw new IOException("Release verification failed. Retry or contact the publisher.");
+            }
+            if (Installed(stage) != Version || Installed(Entry.Executable) >= Version)
+                throw new IOException("Release version mismatch.");
+            await manager.InstallReleaseAsync(Entry,stage,restart);
+        }
+        finally { File.Delete(stage); }
+    }
+}
+
 public partial class MainWindow
 {
     private readonly System.Windows.Threading.DispatcherTimer viewerPoll = new() { Interval = TimeSpan.FromMinutes(5) };
@@ -188,17 +328,41 @@ public partial class MainWindow
         Loaded += async (_, _) => await CheckViewersAsync("both", false);
     }
 
-    private void ViewerUpdatesClicked(object sender, RoutedEventArgs e)
+    private readonly HashSet<string> deferred = new();
+    private string? newerNuadha, promptedNuadha;
+    private void ReviewNuadha()
     {
-        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = ViewerUpdatesButton,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        foreach (var (key, title) in new[] { ("both", "both viewers"), ("wsl", "WSL 2"), ("production", "Production VM") })
+        const string url = "https://github.com/Root50199/Nuadha/releases/latest";
+        promptedNuadha = newerNuadha;
+        if (MessageBox.Show(this, $"Nuadha {newerNuadha} is available. Open the release to download it?",
+            "Nuadha update", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes) return;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, url); }
+    }
+
+    private bool available, checkFailed, releaseDiffers;
+    private string updateReport = "";
+    private async void ViewerUpdatesClicked(object sender, RoutedEventArgs e)
+    {
+        if (newerNuadha != null) ReviewNuadha();
+        if (checkFailed)
         {
-            var item = new System.Windows.Controls.MenuItem { Header = "Update and deploy to " + title };
-            item.Click += async (_, _) => await CheckViewersAsync(key, true);
-            menu.Items.Add(item);
+            var more = available || releaseDiffers;
+            var action = MessageBox.Show(this, updateReport + "\n\nCheck again now?" + (more ? " Choose No to review available updates." : ""),
+                "Update details",more ? MessageBoxButton.YesNoCancel : MessageBoxButton.YesNo,MessageBoxImage.Warning);
+            if (action == MessageBoxResult.Cancel) return;
+            if (action == MessageBoxResult.Yes) { await CheckViewersAsync("retry",false); return; }
         }
-        menu.IsOpen = true;
+        if (releaseDiffers && MessageBox.Show(this,updateReport + "\n\nOpen the public release page to review the files? Keep newer custom builds.",
+            "Airgetlam release",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)
+        {
+            try { Process.Start(new ProcessStartInfo(ViewerUpdates.Releases) { UseShellExecute = true }); }
+            catch (Exception) { MessageBox.Show(this,ViewerUpdates.Releases); }
+        }
+        if (!available) return;
+        if (MessageBox.Show(this, "Install available updates? Airgetlam updates can briefly interrupt capture. Running apps will ask before restarting.",
+            "Updates", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            await CheckViewersAsync("both", true);
     }
 
     private async Task CheckViewersAsync(string selection, bool manual)
@@ -206,22 +370,138 @@ public partial class MainWindow
         if (updatingViewers || busy) return;
         updatingViewers = true;
         ViewerUpdatesButton.IsEnabled = false;
-        string report;
+        ViewerUpdatesButton.Content = manual ? "Updating..." : "Checking for updates...";
+        bool failed = false;
+        var pending = new List<string>();
+        var notes = new List<string>();
+        releaseDiffers = false;
+        bool Deploy() => manual || (selection != "retry" && settings.AutoUpdateApps);
+        if (selection == "retry") ViewerUpdates.ClearCache();
+#if NUADHA_DEVELOPMENT
+        async Task CheckGuest(string key, string title, string head)
+        {
+            try
+            {
+                var status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,false);
+                if (status.StartsWith("Running ",StringComparison.Ordinal))
+                {
+                    if (Deploy())
+                    {
+                        ViewerUpdatesButton.Content = "Updating Airgetlam...";
+                        status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,true);
+                    }
+                    else pending.Add(title);
+                }
+                if (!status.StartsWith("Up to date") && !status.StartsWith("Deployed") && !status.StartsWith("Running ")) failed = true;
+                notes.Add(title + " - " + status);
+            }
+            catch (Exception ex) { failed = true; notes.Add(title + " - " + ViewerUpdates.Help(ex,true)); }
+        }
+#endif
+        async Task CheckCompanion(AppEntry app)
+        {
+            try
+            {
+                var update = await CompanionRelease.Find(app);
+                if (update == null) { notes.Add(app.Name + " - No newer release."); return; }
+                string label = $"{app.Name} {update.Version}";
+                pending.Add(app.Name);
+                notes.Add(label + " available");
+                if (!Deploy()) return;
+                bool running = AppManager.UpdateState(app) == "running";
+                if (running)
+                {
+                    if (!manual && !deferred.Add(label)) return;
+                    if (MessageBox.Show(this, $"Install {label} and restart {app.Name} now? Save your work first.",
+                        "Update available", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    { deferred.Add(label); return; }
+                }
+                ViewerUpdatesButton.Content = "Updating " + app.Name + "...";
+                await update.Install(manager,running);
+                pending.Remove(app.Name);
+                notes.Add(label + " installed");
+            }
+            catch (Exception ex) { failed = true; notes.Add(app.Name + " - " + ViewerUpdates.Help(ex)); }
+        }
         try
         {
-            string head = await ViewerUpdates.LatestAsync();
-            var jobs = new[] { ("wsl", "WSL 2"), ("production", "Production VM") }
-                .Where(x => selection == "both" || selection == x.Item1)
-                .Select(async x =>
+            var targets = ViewerUpdates.Sources(settings).ToList();
+#if NUADHA_DEVELOPMENT
+            var managed = targets.Where(t => t.Key != "remote").ToArray();
+            targets.RemoveAll(t => t.Key != "remote");
+            if (managed.Length > 0)
+            {
+                try
                 {
-                    try { return x.Item2 + " - " + await ViewerUpdates.CheckAsync(x.Item1, settings.ProductionAddress, head, true); }
-                    catch (Exception ex) { return x.Item2 + " - " + ex.Message; }
-                });
-            report = string.Join("\n", await Task.WhenAll(jobs));
+                    var head = await ViewerUpdates.LatestAsync();
+                    foreach (var t in managed) await CheckGuest(t.Key,t.Name,head);
+                }
+                catch (Exception ex) { failed = true; notes.Add("Developer builds - " + ex.Message); }
+            }
+#endif
+            if (targets.Count > 0)
+            {
+                try
+                {
+                    var release = ViewerUpdates.ReleaseInfo(await ViewerUpdates.LatestRelease("Airgetlam-Releases")
+                        ?? throw new IOException("Public release unavailable. Check the Airgetlam releases page and retry."));
+                    foreach (var t in targets)
+                    {
+                        try
+                        {
+                            bool matches = await ViewerUpdates.Matches(t.Address,release.Revision);
+                            releaseDiffers |= !matches;
+                            notes.Add(t.Name + (matches ? " - Up to date " : " - Build differs from public release ") + release.Tag);
+                        }
+                        catch (Exception ex) { failed = true; notes.Add(t.Name + " - " + ViewerUpdates.Help(ex,true)); }
+                    }
+                }
+                catch (Exception ex) { failed = true; notes.Add("Airgetlam release - " + ViewerUpdates.Help(ex)); }
+            }
+            try
+            {
+                newerNuadha = null;
+                if (await ViewerUpdates.LatestRelease("Nuadha") is string data)
+                {
+                    using var json = JsonDocument.Parse(data);
+                    var latest = CompanionRelease.ParseVersion(json.RootElement.GetProperty("tag_name").GetString()!);
+                    if (latest > typeof(ViewerUpdates).Assembly.GetName().Version)
+                    {
+                        newerNuadha = latest.ToString(3);
+                        notes.Add("Nuadha " + newerNuadha + " available");
+                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible) ReviewNuadha();
+                    }
+                }
+            }
+            catch (Exception ex) { failed = true; notes.Add("Nuadha - " + ViewerUpdates.Help(ex)); }
+            foreach (var app in manager.Entries().Where(a => CompanionRelease.Repository(a) != null))
+                await CheckCompanion(app);
         }
-        catch (Exception ex) { report = ex.Message; }
-        finally { updatingViewers = false; ViewerUpdatesButton.IsEnabled = true; }
-        ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:t}. Automatic checks every five minutes.\n{report}";
-        if (manual && IsLoaded) MessageBox.Show(this, report, "Airgetlam updates");
+        finally { updatingViewers = false; }
+        string report = string.Join("\n",notes);
+        available = pending.Count > 0;
+        checkFailed = failed;
+        updateReport = report;
+        ViewerUpdatesButton.Content = newerNuadha != null ? "Nuadha " + newerNuadha + " available" : failed ? "Update issue - View details" : releaseDiffers ? "Review Airgetlam release" : available ? "Update available: " + string.Join(", ",pending)
+            : notes.Count == 0 ? "No apps configured" : "Up to date";
+        ViewerUpdatesButton.Style = (Style)FindResource(available ? "PrimaryCardButton" : "CardButton");
+        ViewerUpdatesButton.IsEnabled = newerNuadha != null || available || failed || releaseDiffers;
+        System.Windows.Controls.ToolTipService.SetShowOnDisabled(ViewerUpdatesButton,true);
+        ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:MM/dd/yy h:mm:ss tt}. Checks every five minutes. Public releases refresh every 15 minutes.\n{report}";
+        try
+        {
+            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nuadha");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "airgetlam-updates.log");
+            if (File.Exists(path) && new FileInfo(path).Length >= 1024 * 1024)
+                File.Move(path, path + ".previous", overwrite: true);
+            var source = manual ? "Manual" : "Automatic";
+            var summary = report.ReplaceLineEndings(" | ");
+            File.AppendAllText(path, $"{DateTime.Now:MM/dd/yy h:mm:ss tt} [{source}] {summary}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Cannot write Airgetlam update log: {0}", ex.Message);
+        }
     }
 }

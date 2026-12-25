@@ -9,6 +9,52 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if(Environment.GetEnvironmentVariable("NUADHA_TEST_PYTHON")=="1")
+    Console.WriteLine("Packet reader Python: " + (await MainWindow.ReaderPython() ?? throw new Exception("No compatible Python found.")));
+
+if(Environment.GetEnvironmentVariable("NUADHA_TEST_RELEASE")=="1"){
+    foreach(var linux in new[]{true,false})
+        Console.WriteLine("Verified "+Path.GetFileName(await ParserRelease.Fetch(linux)));
+}
+
+var packagesTest = Directory.CreateTempSubdirectory("NuadhaPackages");
+try
+{
+    var root = packagesTest.FullName;
+    var nexon = Directory.CreateDirectory(Path.Combine(root, @"Nexon\Mabinogi\appdata\package")).FullName;
+    var custom = Path.Combine(root, "Custom Library");
+    var steam = Directory.CreateDirectory(Path.Combine(custom, @"steamapps\common\Mabinogi\package")).FullName;
+    Directory.CreateDirectory(Path.Combine(root, "steamapps"));
+    File.WriteAllText(Path.Combine(root, @"steamapps\libraryfolders.vdf"), "\"path\"  \"" + custom.Replace(@"\", @"\\") + "\"");
+    File.WriteAllText(Path.Combine(steam, "data_00001.it"), "test");
+    if (MainWindow.FindPackages([root], [root]) != steam) throw new Exception("Steam library detection failed.");
+    File.WriteAllText(Path.Combine(nexon, "data_00001.it"), "test");
+    if (MainWindow.FindPackages([root], []) != nexon) throw new Exception("Nexon package detection failed.");
+}
+finally { packagesTest.Delete(true); }
+Console.WriteLine("Detected packages: " + MainWindow.DetectPackageDirectory());
+
+if (!WslCommands.RequiresRestart(0, "The requested operation is successful. Changes will not be effective until the system is rebooted.") ||
+    !WslCommands.RequiresRestart(3010, "") || !WslCommands.RequiresRestart(0, "Restart required") ||
+    WslCommands.RequiresRestart(0, "No restart is required.") ||
+    WslCommands.RequiresRestart(0, "The most recent version of Windows Subsystem for Linux is already installed."))
+    throw new Exception("Incorrect WSL reboot handling.");
+
+var installer = new WslCommands("--install\r\n --distribution, -d\r\n --inbox --no-distribution --no-launch, -n --web-download --list --status --help");
+var modern = new WslCommands("--install --no-distribution --no-launch --web-download --update --exec");
+var legacy = new WslCommands("--install --no-launch --exec --update");
+if (installer.CanUpdate || installer.Bootstrap(true) != "--install --no-distribution --web-download" ||
+    installer.Bootstrap(false) != "--install --no-distribution" || modern.Bootstrap(true) != null ||
+    !modern.CanUpdate || modern.Debian(true) != "--install -d Debian --no-launch --web-download" ||
+    legacy.Debian(true) != "--install -d Debian --no-launch" || new WslCommands("").Debian(true) != null)
+    throw new Exception("WSL setup selected incompatible options.");
+
+if (new Settings().AutoUpdateApps ||
+    CompanionRelease.ParseVersion("v1.2.3+build") != new Version(1,2,3,0) ||
+    CompanionRelease.Repository(new AppEntry("test", "Tuan", "TuanTimer.exe", "")) != "TuanTimer" ||
+    CompanionRelease.Repository(new AppEntry("test", "Custom", "custom.exe", "")) != null)
+    throw new Exception("Unexpected update defaults, version or repository mapping.");
+
 if (args is ["--deploy-wsl"])
 {
     string revision = await ViewerUpdates.LatestAsync();
@@ -64,13 +110,31 @@ if (args is ["--wsl"])
         !launch.ArgumentList[7].Contains("-auction-timezone America/Los_Angeles") ||
         !launch.ArgumentList[7].Contains("-data \"$data\""))
         throw new Exception("Missing dump or Pacific auction time zone.");
+    if (ViewerUpdates.Sources(new Settings()).Any() ||
+        ViewerUpdates.Sources(new Settings { CompanionSource="wsl" }).Single().Key != "wsl" ||
+        ViewerUpdates.Sources(new Settings { ProductionConfigured=true }).Single().Key != "production" ||
+        ViewerUpdates.ReleaseInfo("""{"tag_name":"v0.1.5","body":"Built from d4359a5."}""").Revision != "d4359a5")
+        throw new Exception("Public update routing or release metadata failed");
+    var discoveryPeer = new System.Net.IPEndPoint(System.Net.IPAddress.Parse("192.168.1.2"), 8318);
+    if (CompanionRouting.ParseReply(discoveryPeer, "AIRGETLAM_SERVICE_V2 8318"u8.ToArray()) != "http://192.168.1.2:8318" ||
+        CompanionRouting.ParseReply(discoveryPeer, "AIRGETLAM_SERVICE_V2 8318/path"u8.ToArray()) != null ||
+        CompanionRouting.ParseReply(discoveryPeer, "AIRGETLAM_SERVICE_V2 65536"u8.ToArray()) != null)
+        throw new Exception("Airgetlam discovery reply validation");
     var wsl = CompanionRouting.Resolve("wsl", wslSettings.ProductionAddress);
     var production = CompanionRouting.Resolve("production", wslSettings.ProductionAddress);
+    var remote = CompanionRouting.Resolve("remote", wslSettings.ProductionAddress, "http://other:8317/");
+    if (remote.Address != "http://other:8317" || new GameDataSettings().ReleaseRepository != "Root50199/mabi-pack2")
+        throw new Exception("Unexpected separate-machine routing or patcher defaults.");
     foreach (var app in new[] { "Looted", "TuanTimer", "MabiStonks", "MabiPartyBuilderCompanion", "MabiCharacterSimulator" })
     {
         var entry = new AppEntry("test", app, app + ".exe", "");
         var info = new ProcessStartInfo(entry.Executable) { UseShellExecute = false };
+        info.Environment["ELECTRON_RUN_AS_NODE"] = "1";
+        info.Environment["VITE_DEV_SERVER_URL"] = "http://localhost:5173";
         CompanionRouting.Apply(entry, info, wsl);
+        foreach (var variable in new[] { "ELECTRON_RUN_AS_NODE", "VITE_DEV_SERVER_URL" })
+            if (info.Environment.ContainsKey(variable) != (app != "MabiCharacterSimulator"))
+                throw new Exception("Unexpected Electron launch environment for " + app);
         if (info.Environment[CompanionRouting.Variable] != "http://127.0.0.1:18317") throw new Exception(app);
         CompanionRouting.Apply(entry, info, production);
         if (info.Environment[CompanionRouting.Variable] != wslSettings.ProductionAddress) throw new Exception(app);

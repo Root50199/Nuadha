@@ -57,3 +57,5 @@ AI_INSTRUCTIONS*.md
 /initial-apps.json
 /game-data.json
 /nuadha-airgetlam*.json
+
+/portable-win-x64*

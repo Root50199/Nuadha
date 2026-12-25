@@ -8,10 +8,16 @@ Manage your Windows companions in one place. Start or restart an app, bring its 
 2. Choose **Source**. Select **WSL 2** for the local viewer or **App defaults** to keep each app's own connection settings. Switching sources restarts running companions.
 3. Choose **Launch** on an app's card. Minimize Nuadha to keep it in the tray.
 
-**Airgetlam (WSL 2)** manages an existing installation in Debian. Choose your extracted game data folder for item icons. Live capture also needs a separate packet feed. Keep database exports and API credentials private. Restrict remote access to trusted devices.
+In **Settings**, use **General** to start capture automatically in Debian WSL 2. Live capture needs a packet feed. **Backup & Restore** exports snapshots or merges newer observations into private or general history. Private snapshots require the matching installation key. Purge permanently clears the selected history. Export first. Merge and purge require the Linux helper at `/opt/airgetlam/nuadha-history` and briefly stop a running viewer.
 
-**Airgetlam updates** checks GitHub on startup and every five minutes. With private repository access, Nuadha deploys new builds to running viewers. WSL needs Debian, Go and a signed-in Windows GitHub CLI. For Hyper-V, run the Airgetlam Bootstrap-Guest.ps1 script once inside the VM with Git and Go installed. Hover over the button for the last results.
+Use **Advanced** to export API credentials for trusted tools. Keep credentials and private backups secure.
+
+## Updates and privacy
+
+Nuadha checks GitHub for releases. Running companions ask before restarting. The public build lets you review Airgetlam releases before changing your parser.
+
+Nuadha stores settings and diagnostic logs locally. Keep exported credentials and database backups private. Optional error reporting to Sentry is off unless you configure NUADHA_SENTRY_DSN. Reports include exception types and Nuadha code locations. The WSL parser uses its own optional AIRGETLAM_SENTRY_DSN.
 
 ## Requirements
 
-Use Windows x64 with the .NET 11 Desktop and ASP.NET Core runtimes. To build from source, install the .NET 11 SDK and run `dotnet build Nuadha.csproj -c Release`.
+Extract the Windows x64 release into a writable folder and keep its scripts beside Nuadha.exe. To build from source use the .NET 11 SDK and run `dotnet build Nuadha.csproj -c Release`. Database maintenance requires the separately built Linux history helper.
