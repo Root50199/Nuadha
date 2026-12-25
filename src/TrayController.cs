@@ -27,9 +27,19 @@ internal sealed class TrayController : IDisposable
         menu.Items.Add("Open", null, (_, _) => Restore());
         menu.Items.Add("Exit", null, (_, _) => { Restore(); window.Close(); });
         icon = new Forms.NotifyIcon { Icon = image, Text = "Nuadha", ContextMenuStrip = menu };
+        icon.BalloonTipClicked += (_, _) => { Restore(); UpdateClicked?.Invoke(); };
+        icon.BalloonTipClosed += (_, _) => { if (window.IsVisible) icon.Visible = false; };
         icon.DoubleClick += (_, _) => Restore();
         window.StateChanged += StateChanged;
         window.Closed += (_, _) => Dispose();
+    }
+
+    internal event Action? UpdateClicked;
+
+    internal void ShowUpdate(string message)
+    {
+        icon.Visible = true;
+        icon.ShowBalloonTip(10000, "Nuadha - Update available", message, Forms.ToolTipIcon.Info);
     }
 
     private void StateChanged(object? sender, EventArgs e)

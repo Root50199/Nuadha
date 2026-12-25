@@ -12,6 +12,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+    <Compile Include="../src/GameRegions.cs" Link="GameRegions.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="..\src\WslCommands.cs" Link="WslCommands.cs" />
     <Compile Include="..\src\ParserRelease.cs" Link="ParserRelease.cs" />

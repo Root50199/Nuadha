@@ -1,7 +1,7 @@
 [Setup]
 AppId=Nuadha
 AppName=Nuadha
-AppVersion=1.0.3
+AppVersion=1.0.4
 DefaultDirName={localappdata}\Programs\Nuadha
 DisableDirPage=no
 UsePreviousAppDir=yes

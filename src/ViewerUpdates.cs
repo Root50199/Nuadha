@@ -12,17 +12,36 @@ internal static class ViewerUpdates
     private static readonly HttpClient Local = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 65536 };
 
+    private static bool DungeonLocation(JsonElement state)
+    {
+        uint region = state.GetProperty("region").GetUInt32();
+        uint template = state.GetProperty("region_template").GetUInt32();
+        string Text(string key) => state.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? "" : "";
+        var path = Text("region_path").Replace('\\','/');
+        var file = Path.GetFileNameWithoutExtension(path);
+        var map = Text("region_map");
+        if (GameRegions.DungeonKeys.Contains(map) || GameRegions.DungeonKeys.Contains(file)) return true;
+        foreach (var prefix in new[] { "region_variation_empty_", "region_variation_" })
+            if (file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                GameRegions.DungeonKeys.Contains(file[prefix.Length..])) return true;
+
+        // Tory Ravine itself is open world. Crom uses a separate instance of the same map.
+        if (region != 0 && region != 4016 && (template == 4016 ||
+            map.Equals("TR_main_field_01", StringComparison.OrdinalIgnoreCase))) return true;
+        if (template != 0 && GameRegions.Regions.TryGetValue(template, out var instance)) return instance;
+        if (region != 0 && GameRegions.Regions.TryGetValue(region, out var direct)) return direct;
+        // Preserve the legacy hints only for maps outside the reviewed catalog.
+        return region is 10005 or 10007 || Regex.IsMatch($"{path} {map} {Text("region_name")}",
+            "dungeon|phantasm|new_rabbie01|gd1_senmag01|mnn_temple|tower_of_challenges", RegexOptions.IgnoreCase);
+    }
+
     internal static bool SafeForUpdate(JsonElement state, bool idleRemoteAllowed = false)
     {
         if (!state.GetProperty("active").GetBoolean() || state.GetProperty("degraded").GetBoolean()
             || state.TryGetProperty("dungeon", out _) || state.TryGetProperty("glenn_basic_id", out _)
-            || state.GetProperty("region").GetUInt32() is 10005 or 10007
-            || state.GetProperty("region_template").GetUInt32() is 926 or 4016 or 4022 or 4024 or 4062 or 4063 or 4064 or 4043 or 4044 or 4045 or 4046 or 4047 or 5033 or 5038)
+            || DungeonLocation(state))
             return false;
-        foreach (string key in new[] { "region_path", "region_name", "region_map" })
-            if (state.TryGetProperty(key, out var field) && field.GetString() is string text &&
-                Regex.IsMatch(text, "dungeon|phantasm|new_rabbie01|gd1_senmag01|mnn_temple|tower_of_challenges|region_variation_714002", RegexOptions.IgnoreCase))
-                return false;
         if (state.TryGetProperty("party_combat_at", out var combat) &&
             state.GetProperty("server_time").GetDateTimeOffset() - combat.GetDateTimeOffset() < TimeSpan.FromSeconds(30))
             return false;
@@ -246,8 +265,7 @@ internal static class ViewerUpdates
                         using var restart = JsonDocument.Parse(await Local.GetStringAsync(address + "/api/v2/restart"));
                         var stats = restart.RootElement;
                         string? handoff = stats.TryGetProperty("handoff", out var value) ? value.GetString() : null;
-                        if (handoff == "capture gap") return "Updated with a capture gap. Check restart-capture.log.";
-                        if (handoff?.StartsWith("restored ") != true) status = "Waiting for frame replay.";
+                        if (handoff != "capture gap" && handoff?.StartsWith("restored ") != true) status = "Waiting for frame replay.";
                         else if (recorder && (!stats.GetProperty("recording").GetBoolean() || stats.GetProperty("records").GetUInt64() == 0))
                             status = "Waiting for the VM to record packets.";
                         else return $"Deployed {head[..12]}. Capture active, {handoff}." + (recorder ? " Logging resumed." : "");
@@ -265,6 +283,10 @@ internal static class ViewerUpdates
         }
         return status + " (unverified)";
     }
+    internal static bool UpdateSucceeded(string status) =>
+        status.StartsWith("Deployed ", StringComparison.Ordinal) ||
+        status.StartsWith("Up to date (", StringComparison.Ordinal);
+
     internal static async Task<string> CheckAsync(string target, string production, string head, bool notify)
     {
         if (!Valid(head)) throw new ArgumentException("Expected a full commit ID.");
@@ -325,25 +347,30 @@ internal sealed record CompanionRelease(AppEntry Entry, Version Version, long As
         return new(app, version, asset.GetProperty("id").GetInt64(), digest[7..]);
     }
 
-    internal async Task Install(AppManager manager, bool restart)
+    internal static async Task DownloadVerified(string repo, long id, string digest, string stage)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
-            $"https://api.github.com/repos/Root50199/{Repository(Entry)}/releases/assets/{Asset}");
+        $"https://api.github.com/repos/Root50199/{repo}/releases/assets/{id}");
         request.Headers.Accept.ParseAdd("application/octet-stream");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using var response = await ViewerUpdates.Public.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+        response.EnsureSuccessStatusCode();
+        await using (var output = new FileStream(stage,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,81920,true))
+        {
+            await response.Content.CopyToAsync(output,timeout.Token);
+            output.Position = 0;
+            var hash = await System.Security.Cryptography.SHA256.HashDataAsync(output,timeout.Token);
+            if (Convert.ToHexStringLower(hash) != digest)
+                throw new IOException("Release verification failed. Retry or contact the publisher.");
+        }
+    }
+
+    internal async Task Install(AppManager manager, bool restart)
+    {
         string stage = Entry.Executable + "." + Guid.NewGuid().ToString("N") + ".exe";
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            using var response = await ViewerUpdates.Public.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
-            response.EnsureSuccessStatusCode();
-            await using (var output = new FileStream(stage,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,81920,true))
-            {
-                await response.Content.CopyToAsync(output,timeout.Token);
-                output.Position = 0;
-                var hash = await System.Security.Cryptography.SHA256.HashDataAsync(output,timeout.Token);
-                if (Convert.ToHexStringLower(hash) != Digest)
-                    throw new IOException("Release verification failed. Retry or contact the publisher.");
-            }
+            await DownloadVerified(Repository(Entry)!, Asset, Digest, stage);
             if (Installed(stage) != Version || Installed(Entry.Executable) >= Version)
                 throw new IOException("Release version mismatch.");
             await manager.InstallReleaseAsync(Entry,stage,restart);
@@ -356,24 +383,200 @@ public partial class MainWindow
 {
     private readonly System.Windows.Threading.DispatcherTimer viewerPoll = new() { Interval = TimeSpan.FromMinutes(5) };
     private bool updatingViewers;
+    private readonly System.Windows.Threading.DispatcherTimer noticeRetry = new() { Interval = TimeSpan.FromSeconds(30) };
+    private readonly HashSet<string> announced = new();
+    private string[] notices = [];
+    private bool checkingNotice;
+
+    private async Task NotifyWhenClear()
+    {
+        if (checkingNotice || updatingViewers || busy || !IsLoaded) return;
+        var batch = notices;
+        checkingNotice = true;
+        try
+        {
+            if (!await GameplayClear() || batch != notices || updatingViewers || !IsLoaded) return;
+            var fresh = batch.Where(x => !announced.Contains(x)).ToArray();
+            if (fresh.Length > 0)
+            {
+                tray.ShowUpdate(string.Join(", ", fresh.Take(3)) + (fresh.Length > 3 ? " and more" : "") + ". Click to install updates.");
+                announced.UnionWith(fresh);
+            }
+            noticeRetry.Stop();
+        }
+        catch (System.ComponentModel.Win32Exception ex) { Trace.TraceWarning("Windows notification failed: {0}", ex.Message); }
+        finally { checkingNotice = false; }
+    }
+
     internal void StartViewerUpdates()
     {
         viewerPoll.Tick += async (_, _) => await CheckViewersAsync("both", false);
         viewerPoll.Start();
-        Closed += (_, _) => viewerPoll.Stop();
+        tray.UpdateClicked += () => { if (ViewerUpdatesButton.IsEnabled) ViewerUpdatesClicked(this, new RoutedEventArgs()); };
+        noticeRetry.Tick += async (_, _) => await NotifyWhenClear();
+        Closed += (_, _) => { viewerPoll.Stop(); noticeRetry.Stop(); };
         Loaded += async (_, _) => await CheckViewersAsync("both", false);
     }
 
     private readonly HashSet<string> deferred = new();
     private string? newerNuadha, promptedNuadha;
-    private void ReviewNuadha()
+    private readonly List<(string Key, string Name, string Address)> parserTargets = new();
+    private string? parserMetadata, managerMetadata;
+
+    private async Task InstallPackagedParser(string file, string digest, string revision)
     {
-        const string url = "https://github.com/Root50199/Nuadha/releases/latest";
-        promptedNuadha = newerNuadha;
-        if (MessageBox.Show(this, $"Nuadha {newerNuadha} is available. Open the release to download it?",
-            "Nuadha update", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, url); }
+        const string swap = """
+            cd /opt/airgetlam
+            test -f .nuadha-release && test -x airgetlam || exit 1
+            exec 9<.install-lock
+            flock -n -x 9 || exit 1
+            if [[ $1 == rollback ]]; then
+                mv -fT .previous-parser airgetlam
+                exit
+            fi
+            tmp=$(mktemp .update.XXXXXXXX)
+            trap 'rm -f "$tmp"' EXIT
+            install -m 755 "$(wslpath -u "$1")" "$tmp"
+            echo "$2  $tmp" | sha256sum -c -
+            ln -fT airgetlam .previous-parser
+            mv -fT "$tmp" airgetlam
+            """;
+        async Task Control(string action)
+        {
+            var result = await manager.ControlAsync(WslAirgetlam.Id, action);
+            if (result.Error != null || result.State != (action == "stop" ? "stopped" : "running"))
+                throw new IOException(result.Error ?? $"Could not {action} Debian viewer.");
+        }
+        var address = WslAirgetlam.Viewer.TrimEnd('/');
+        using var before = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
+        bool capturing = before.RootElement.GetProperty("running").GetBoolean();
+        async Task Resume()
+        {
+            await Control("start");
+            if (!capturing) return;
+            using var state = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
+            if (!state.RootElement.GetProperty("running").GetBoolean())
+            {
+                using var response = await captureHttp.PostAsync(address + "/api/v2/capture", null);
+                response.EnsureSuccessStatusCode();
+            }
+            using var check = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
+            if (!check.RootElement.GetProperty("running").GetBoolean()) throw new IOException("Capture did not resume.");
+        }
+        if (!await GameplayClear(address)) throw new IOException("Waiting for clear game state. Retry when safe.");
+        await Control("stop");
+        bool replaced = false;
+        try
+        {
+            await Debian(swap.Replace("\r",""), file, digest);
+            replaced = true;
+            await Resume();
+            if (!await ViewerUpdates.Matches(address, revision)) throw new IOException("Unexpected version after restart.");
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                if (replaced)
+                {
+                    await Control("stop");
+                    await Debian(swap.Replace("\r",""), "rollback");
+                }
+                await Resume();
+            }
+            catch (Exception recovery) { throw new IOException(failure.Message + " Recovery failed. " + recovery.Message); }
+            throw new IOException("Previous version restarted. " + failure.Message);
+        }
+    }
+
+    private async Task InstallUpdates(bool managerOnly = false)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Nuadha");
+        var errors = new List<string>();
+        async Task<(string File,string Digest)> Save(string repo, string metadata, string name)
+        {
+            using var doc = JsonDocument.Parse(metadata);
+            var tag = doc.RootElement.GetProperty("tag_name").GetString();
+            if (tag == null || !Regex.IsMatch(tag, @"\Av?\d+\.\d+\.\d+(?:\.\d+)?\z"))
+                throw new InvalidDataException("Invalid release version.");
+            var asset = doc.RootElement.GetProperty("assets").EnumerateArray()
+                .SingleOrDefault(a => a.GetProperty("name").GetString() == name);
+            if (asset.ValueKind != JsonValueKind.Object || !asset.TryGetProperty("digest", out var hash) ||
+                hash.GetString() is not string digest || !Regex.IsMatch(digest, @"\Asha256:[a-f0-9]{64}\z"))
+                throw new InvalidDataException($"Missing {name} or its checksum in {repo} {tag}.");
+            var dir = Directory.CreateDirectory(Path.Combine(folder, repo, tag, name == "airgetlam" ? "linux" : "windows")).FullName;
+            var file = Path.Combine(dir, name);
+            var stage = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            ViewerUpdatesButton.Content = "Downloading " + name + "...";
+            try
+            {
+                await CompanionRelease.DownloadVerified(repo, asset.GetProperty("id").GetInt64(), digest[7..], stage);
+                File.Move(stage, file, true);
+                return (file, digest[7..]);
+            }
+            finally { File.Delete(stage); }
+        }
+        var previous = ViewerUpdatesButton.Content;
+        ViewerUpdatesButton.IsEnabled = false;
+        try
+        {
+            if (!managerOnly && parserMetadata != null)
+            {
+                var revision = ViewerUpdates.ReleaseInfo(parserMetadata).Revision;
+                foreach (var target in parserTargets)
+                {
+                    try
+                    {
+                        if (target.Key == "remote")
+                            throw new IOException("Run the installer on the separate computer. Remote installation is unavailable.");
+                        if (await ViewerUpdates.Matches(target.Address, revision)) continue;
+                        if (target.Key == "wsl" && await Debian("if test -f /opt/airgetlam/.nuadha-release; then echo packaged; fi") == "packaged")
+                        {
+                            var asset = await Save("Airgetlam-Releases", parserMetadata, "airgetlam");
+                            ViewerUpdatesButton.Content = "Installing in Debian...";
+                            await InstallPackagedParser(asset.File, asset.Digest, revision);
+                            LogUpdates(target.Name + " - Updated and verified.", true);
+                        }
+                        else
+                        {
+                            var head = await ViewerUpdates.LatestAsync();
+                            if (!head.StartsWith(revision, StringComparison.Ordinal))
+                                throw new IOException("Private main differs from the release. Update this developer build separately.");
+                            if (!await GameplayClear(target.Address)) throw new IOException("Waiting for clear game state. Retry when safe.");
+                            ViewerUpdatesButton.Content = "Installing on " + target.Name + "...";
+                            var status = await ViewerUpdates.CheckAsync(target.Key, target.Address, head, true);
+                            LogUpdates(target.Name + " - " + status, true);
+                            if (!ViewerUpdates.UpdateSucceeded(status)) errors.Add(target.Name + " - " + status);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add(target.Name + " - " + ex.Message);
+                        LogUpdates(errors[^1], true);
+                    }
+                }
+            }
+            if (errors.Count > 0 && await GameplayClear())
+                MessageBox.Show(this, string.Join("\n", errors), "Airgetlam update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (newerNuadha != null && managerMetadata != null)
+            {
+                var setup = await Save("Nuadha", managerMetadata, "Nuadha-Setup-win-x64.exe");
+                if (!await GameplayClear()) return;
+                promptedNuadha = newerNuadha;
+                if (MessageBox.Show(this, "Close Nuadha and install " + newerNuadha + " now?", "Nuadha update",
+                    MessageBoxButton.YesNo) != MessageBoxResult.Yes || !await GameplayClear()) return;
+                var installer = new ProcessStartInfo(setup.File) { UseShellExecute = true };
+                installer.ArgumentList.Add("/DIR=" + Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
+                if (Process.Start(installer) == null) throw new IOException("Could not start Nuadha setup.");
+                System.Windows.Application.Current.Shutdown();
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewerUpdatesButton.ToolTip = ex.Message;
+            if (await GameplayClear()) MessageBox.Show(this, ex.Message, "Update failed");
+        }
+        finally { ViewerUpdatesButton.Content = previous; ViewerUpdatesButton.IsEnabled = true; }
     }
 
     private bool available, checkFailed, releaseDiffers;
@@ -423,7 +626,14 @@ public partial class MainWindow
             return false;
         }
         if (newerNuadha != null || releaseDiffers || available) { if (!await CanPrompt()) return; }
-        if (newerNuadha != null) ReviewNuadha();
+        if (newerNuadha != null || releaseDiffers)
+        {
+            if (updatingViewers || busy) return;
+            updatingViewers = true;
+            try { await InstallUpdates(); }
+            finally { updatingViewers = false; }
+            if (!available) { await CheckViewersAsync("retry",false); return; }
+        }
         if (checkFailed)
         {
             var more = available || releaseDiffers;
@@ -431,12 +641,6 @@ public partial class MainWindow
                 "Update details",more ? MessageBoxButton.YesNoCancel : MessageBoxButton.YesNo,MessageBoxImage.Warning);
             if (action == MessageBoxResult.Cancel) return;
             if (action == MessageBoxResult.Yes) { await CheckViewersAsync("retry",false); return; }
-        }
-        if (releaseDiffers && await CanPrompt() && MessageBox.Show(this,updateReport + "\n\nOpen the public release page to review the files? Keep newer custom builds.",
-            "Airgetlam release",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)
-        {
-            try { Process.Start(new ProcessStartInfo(ViewerUpdates.Releases) { UseShellExecute = true }); }
-            catch (Exception) { MessageBox.Show(this,ViewerUpdates.Releases); }
         }
         if (!available || !await CanPrompt()) return;
         if (MessageBox.Show(this, "Install available updates? Airgetlam updates can briefly interrupt capture. Running apps will ask before restarting.",
@@ -453,6 +657,8 @@ public partial class MainWindow
         bool failed = false;
         var pending = new List<string>();
         var notes = new List<string>();
+        var alerts = new HashSet<string>();
+        parserTargets.Clear();
         releaseDiffers = false;
         bool Deploy() => manual || (selection != "retry" && settings.AutoUpdateApps);
         if (selection == "retry") ViewerUpdates.ClearCache();
@@ -469,7 +675,7 @@ public partial class MainWindow
                         ViewerUpdatesButton.Content = "Updating Airgetlam...";
                         status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,true);
                     }
-                    else pending.Add(title);
+                    else { pending.Add(title); alerts.Add(title + " " + head[..8]); }
                 }
                 if (!status.StartsWith("Up to date") && !status.StartsWith("Deployed") && !status.StartsWith("Running ")) failed = true;
                 notes.Add(title + " - " + status);
@@ -484,7 +690,7 @@ public partial class MainWindow
                 var update = await CompanionRelease.Find(app);
                 if (update == null) { notes.Add(app.Name + " - No newer release."); return; }
                 string label = $"{app.Name} {update.Version}";
-                pending.Add(app.Name);
+                pending.Add(app.Name); alerts.Add(label);
                 notes.Add(label + " available");
                 if (!Deploy() || !await GameplayClear()) return;
                 bool running = AppManager.UpdateState(app) == "running";
@@ -497,7 +703,7 @@ public partial class MainWindow
                 }
                 ViewerUpdatesButton.Content = "Updating " + app.Name + "...";
                 await update.Install(manager,running);
-                pending.Remove(app.Name);
+                pending.Remove(app.Name); alerts.Remove(label);
                 notes.Add(label + " installed");
             }
             catch (Exception ex) { failed = true; notes.Add(app.Name + " - " + ViewerUpdates.Help(ex)); }
@@ -522,7 +728,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    var release = ViewerUpdates.ReleaseInfo(await ViewerUpdates.LatestRelease("Airgetlam-Releases")
+                    var release = ViewerUpdates.ReleaseInfo(parserMetadata = await ViewerUpdates.LatestRelease("Airgetlam-Releases")
                         ?? throw new IOException("Public release unavailable. Check the Airgetlam releases page and retry."));
                     foreach (var t in targets)
                     {
@@ -530,6 +736,8 @@ public partial class MainWindow
                         {
                             bool matches = await ViewerUpdates.Matches(t.Address,release.Revision);
                             releaseDiffers |= !matches;
+                            if (!matches) parserTargets.Add(t);
+                            if (!matches) alerts.Add("Airgetlam " + release.Tag);
                             notes.Add(t.Name + (matches ? " - Up to date " : " - Build differs from public release ") + release.Tag);
                         }
                         catch (Exception ex) { failed = true; notes.Add(t.Name + " - " + ViewerUpdates.Help(ex,true)); }
@@ -546,9 +754,10 @@ public partial class MainWindow
                     var latest = CompanionRelease.ParseVersion(json.RootElement.GetProperty("tag_name").GetString()!);
                     if (latest > typeof(ViewerUpdates).Assembly.GetName().Version)
                     {
+                        managerMetadata = data;
                         newerNuadha = latest.ToString(3);
                         notes.Add("Nuadha " + newerNuadha + " available");
-                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) ReviewNuadha();
+                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) await InstallUpdates(managerOnly: true);
                     }
                 }
             }
@@ -561,12 +770,26 @@ public partial class MainWindow
         available = pending.Count > 0;
         checkFailed = failed;
         updateReport = report;
-        ViewerUpdatesButton.Content = newerNuadha != null ? "Nuadha " + newerNuadha + " available" : failed ? "Update issue - View details" : releaseDiffers ? "Review Airgetlam release" : available ? "Update available: " + string.Join(", ",pending)
+        if (newerNuadha != null && promptedNuadha != newerNuadha) alerts.Add("Nuadha " + newerNuadha);
+        bool hasUpdate = newerNuadha != null || releaseDiffers || available;
+        ViewerUpdatesButton.Content = hasUpdate ? "Update available" : failed ? "Update issue - View details"
             : notes.Count == 0 ? "No apps configured" : "Up to date";
-        ViewerUpdatesButton.Style = (Style)FindResource(available ? "PrimaryCardButton" : "CardButton");
+        ViewerUpdatesButton.Style = (Style)FindResource(hasUpdate ? "PrimaryCardButton" : "CardButton");
+        notices = alerts.Where(x => !announced.Contains(x)).ToArray();
+        noticeRetry.Stop();
+        if (notices.Length > 0)
+        {
+            noticeRetry.Start();
+            _ = NotifyWhenClear();
+        }
         ViewerUpdatesButton.IsEnabled = newerNuadha != null || available || failed || releaseDiffers;
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(ViewerUpdatesButton,true);
         ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:MM/dd/yy h:mm:ss tt}. Checks every five minutes. Public releases refresh every 15 minutes.\n{report}";
+        LogUpdates(report, manual);
+    }
+
+    private static void LogUpdates(string report, bool manual)
+    {
         try
         {
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nuadha");

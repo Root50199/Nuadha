@@ -28,6 +28,26 @@ foreach (var (remote, value, rate, allowed) in new[] {
     if (ViewerUpdates.SafeForUpdate(state, remote) != allowed)
         throw new Exception("Unexpected missing region decision");
 }
+foreach (var (region,template,map,path,allowed) in new[] {
+    (4016,4016,"TR_main_field_01","",true), (35026,4016,"TR_main_field_01","",false),
+    (35088,0,"","data/world/TR_main_field_01/region_variation_empty_715500.xml",false),
+    (35088,0,"","region_variation_718000.xml",false), (438,0,"","",false),
+    (45000,0,"Longa Ruins Dungeon Lobby","",true), (5038,0,"MNN_temple","",true),
+    (35026,501,"Avon_main_field","",true), (35026,502,"","",false),
+    (401,0,"Tara_main_field","region_variation_700008.xml",false),
+    (60217,0,"","",false), (125,0,"","",true), (126,0,"","",false)
+})
+{
+    var state = System.Text.Json.JsonSerializer.SerializeToElement(new {
+        active=true, degraded=false, region, region_template=template, region_map=map,
+        region_path=path, bachram=new {value=0,rate=0} });
+    if (ViewerUpdates.SafeForUpdate(state)!=allowed) throw new Exception($"Region check failed for {region}/{template} {path}");
+}
+if (!ViewerUpdates.UpdateSucceeded("Deployed abc. Capture active, capture gap. Logging resumed.") ||
+    !ViewerUpdates.UpdateSucceeded("Up to date (abc).") ||
+    ViewerUpdates.UpdateSucceeded("Waiting for the VM to record packets. (unverified)") ||
+    ViewerUpdates.UpdateSucceeded("guest handoff failed"))
+    throw new Exception("Unexpected update dialog decision.");
 if (Environment.GetEnvironmentVariable("NUADHA_TEST_GAMEPLAY")=="1") return;
 
 if(Environment.GetEnvironmentVariable("NUADHA_TEST_PYTHON")=="1")

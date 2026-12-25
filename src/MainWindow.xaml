@@ -240,9 +240,8 @@
             <StackPanel>
               <StackPanel x:Name="DeviceRows"/>
               <WrapPanel>
-                <StackPanel><TextBlock Text="Connection type"/><ComboBox x:Name="ModeBox" Width="126"/></StackPanel>
-                <StackPanel Margin="6,0"><TextBlock Text="Client IPv4 (blank for all)"/><TextBox x:Name="ClientBox" MaxLength="15"/></StackPanel>
-                <StackPanel><TextBlock Text="Service ports"/><TextBox x:Name="PortsBox" Width="110" MaxLength="1024"/></StackPanel>
+                <StackPanel Margin="6,0"><TextBlock Text="Adapter 1 IPv4 (blank for all)"/><TextBox x:Name="ClientBox" MaxLength="15"/></StackPanel>
+                <StackPanel><TextBlock Text="Adapter 1 ports"/><TextBox x:Name="PortsBox" Width="110" MaxLength="1024"/></StackPanel>
                 <Button Content="+ Adapter" Click="AppendDevice" Style="{StaticResource CardButton}" Margin="6,0"/>
                 <Button Content="Apply" Click="ApplyConnection" Style="{StaticResource CardButton}"/>
               </WrapPanel>

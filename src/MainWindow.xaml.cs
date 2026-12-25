@@ -259,7 +259,7 @@ public partial class MainWindow : Window
             var adapters = new List<string> { Field("device","No adapter"), Field("monitor_device","") };
             if (options.TryGetProperty("extra_devices", out var extra))
                 adapters.AddRange(extra.EnumerateArray().Select(item => item.GetString() ?? ""));
-            var names = string.Join(" + ", adapters.Where(id => id.Length > 0).Select(id => adapterLabels.GetValueOrDefault(id, id)));
+            var names = string.Join(" + ", adapters.Where(id => id.Length > 0).Select((id,i) => adapterLabels.GetValueOrDefault(id, id) + " (" + ModeName(AdapterMode(options,i)) + ")"));
             var next = root.TryGetProperty("next", out var queued) ? queued : options;
             var versionKey = address + "|" + next.GetRawText() + "|" + string.Join("|",deviceIds);
             if (editorVersion != versionKey)
@@ -276,8 +276,8 @@ public partial class MainWindow : Window
             }
             ConnectionEditor.IsEnabled = root.TryGetProperty("editable", out var edit) && edit.GetBoolean();
             var mode = Field("mode","direct");
-            var detected = running && mode == "auto" ? " / " + (root.TryGetProperty("detected", out var d) && d.GetString() is { Length: >0 } value ? ModeName(value) : "Waiting for traffic") : "";
-            CaptureConnection.Text = $"{names}   {ModeName(mode)}{detected}   {Field("client_ip","All clients")}   {Field("ports","Default ports")}";
+            var detected = running && adapters.Count(x=>x.Length>0)==1 && mode == "auto" ? " / " + (root.TryGetProperty("detected", out var d) && d.GetString() is { Length: >0 } value ? ModeName(value) : "Waiting for traffic") : "";
+            CaptureConnection.Text = $"{names}{detected}   {Field("client_ip","All clients")}   {Field("ports","Default ports")}";
             CaptureConnection.ToolTip = address;
             if (next.GetRawText() != options.GetRawText())
             {
@@ -310,6 +310,13 @@ public partial class MainWindow : Window
         "direct" => "Direct (no VPN)", "mudfish" => "Mudfish", "exitlag" => "ExitLag", "auto" => "Auto", _ => mode
     };
 
+    private static string AdapterMode(System.Text.Json.JsonElement settings, int index)
+    {
+        if (index == 0) return settings.GetProperty("mode").GetString() ?? "auto";
+        return settings.TryGetProperty("secondary_modes", out var modes) && modes.GetArrayLength() >= index &&
+            modes[index-1].GetString() is { Length: >0 } mode ? mode : "direct";
+    }
+
     private string? editorVersion;
     private void EditConnection()
     {
@@ -319,8 +326,6 @@ public partial class MainWindow : Window
         if (Read("monitor_device") is { Length: >0 } second) AddDevice(second);
         if (draftSource.TryGetProperty("extra_devices", out var extra) && extra.ValueKind == System.Text.Json.JsonValueKind.Array)
             foreach (var item in extra.EnumerateArray()) AddDevice(item.GetString() ?? "");
-        ModeBox.ItemsSource = Modes.Select(ModeName);
-        ModeBox.SelectedIndex = Array.IndexOf(Modes, Read("mode"));
         ClientBox.Text = Read("client_ip");
         PortsBox.Text = Read("ports");
     }
@@ -344,6 +349,11 @@ public partial class MainWindow : Window
             DockPanel.SetDock(remove,Dock.Right);
             row.Children.Add(remove);
         }
+        var index = DeviceRows.Children.Count;
+        var modeBox = new ComboBox { Width = 136, Margin = new Thickness(6,2,4,3), ToolTip = "Connection type",
+            ItemsSource = Modes.Select(ModeName), SelectedIndex = Array.IndexOf(Modes, id == "" ? "auto" : AdapterMode(draftSource,index)) };
+        DockPanel.SetDock(modeBox,Dock.Right);
+        row.Children.Add(modeBox);
         row.Children.Add(box);
         DeviceRows.Children.Add(row);
     }
@@ -352,10 +362,11 @@ public partial class MainWindow : Window
     {
         if (checkedAddress is not string address || address != manager.Selection.Address || !ConnectionEditor.IsEnabled) return;
         var ids = DeviceRows.Children.Cast<DockPanel>().Select(row => ((ComboBox)row.Children[row.Children.Count-1]).SelectedValue as string).ToArray();
-        if (ids.Any(string.IsNullOrEmpty) || ids.Distinct().Count() != ids.Length || ModeBox.SelectedIndex < 0)
+        var modes = DeviceRows.Children.Cast<DockPanel>().Select(row => row.Children.OfType<ComboBox>().First().SelectedIndex).ToArray();
+        if (ids.Any(string.IsNullOrEmpty) || ids.Distinct().Count() != ids.Length || modes.Any(i => i < 0))
         { Status.Text = "Choose distinct adapters and a connection type."; return; }
         var body = new { device = ids[0], monitor_device = ids.ElementAtOrDefault(1) ?? "", extra_devices = ids.Skip(2).ToArray(),
-            mode = Modes[ModeBox.SelectedIndex], client_ip = ClientBox.Text.Trim(), ports = PortsBox.Text.Trim() };
+            mode = Modes[modes[0]], client_ip = ClientBox.Text.Trim(), ports = PortsBox.Text.Trim() };
         if (controllingCapture) return;
         var button = (Button)sender;
         button.IsEnabled = false;
@@ -369,7 +380,12 @@ public partial class MainWindow : Window
             var selected = root.GetProperty(running ? "settings" : "next");
             var extras = selected.TryGetProperty("extra_devices", out var extra)
                 ? extra.EnumerateArray().Select(x => x.GetString()).ToArray() : [];
-            if (selected.GetProperty("device").GetString() == body.device &&
+            var secondary = modes.Skip(1).Select(i => Modes[i]).ToArray();
+            var supportsModes = selected.TryGetProperty("secondary_modes", out _);
+            if (!supportsModes && secondary.Any(m => m != "direct"))
+            { Status.Text = "Update Airgetlam to choose a different connection type on additional adapters."; return; }
+            if (secondary.Select((m,i) => m == AdapterMode(selected,i+1)).All(same => same) &&
+                selected.GetProperty("device").GetString() == body.device &&
                 selected.GetProperty("monitor_device").GetString() == body.monitor_device &&
                 selected.GetProperty("mode").GetString() == body.mode &&
                 selected.GetProperty("client_ip").GetString() == body.client_ip &&
@@ -385,7 +401,9 @@ public partial class MainWindow : Window
             if (manager.Selection.Address != address) return;
             using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Put,address + "/api/v2/connection");
             request.Headers.Add("X-Airgetlam-Connection","1");
-            request.Content = new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(body),System.Text.Encoding.UTF8,"application/json");
+            var payload = System.Text.Json.JsonSerializer.SerializeToNode(body)!.AsObject();
+            if (supportsModes) payload["secondary_modes"] = System.Text.Json.JsonSerializer.SerializeToNode(secondary);
+            request.Content = new System.Net.Http.StringContent(payload.ToJsonString(),System.Text.Encoding.UTF8,"application/json");
             using var response = await captureHttp.SendAsync(request);
             response.EnsureSuccessStatusCode();
             editorVersion = null;
