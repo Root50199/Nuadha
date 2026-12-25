@@ -78,6 +78,8 @@ using (var viewerProbe = new TcpListener(IPAddress.Loopback, 0))
     }
     if (await read != "ok") throw new Exception("Viewer reconnect failed");
 }
+if (CompanionRelease.DefaultFolder("Looted") != System.IO.Path.Combine(AppContext.BaseDirectory, "Companions", "Looted"))
+    throw new Exception("Incorrect companion install directory");
 if (Environment.GetEnvironmentVariable("NUADHA_TEST_GAMEPLAY")=="1") return;
 
 if(Environment.GetEnvironmentVariable("NUADHA_TEST_PYTHON")=="1")

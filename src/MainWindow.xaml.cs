@@ -634,6 +634,62 @@ public partial class MainWindow : Window
 
     private void AddClicked(object sender, RoutedEventArgs e)
     {
+        if (busy || updatingViewers) return;
+        var menu = new ContextMenu { PlacementTarget = (Button)sender };
+        var existing = new MenuItem { Header = "Add existing application..." };
+        existing.Click += (_, _) => AddExisting();
+        menu.Items.Add(existing);
+        menu.Items.Add(new Separator());
+        foreach (string name in new[] { "Looted", "MabiStonks", "TuanTimer", "MidirTL", "MabiCharacterSimulator" })
+        {
+            var item = new MenuItem { Header = "Install " + name + "...",
+                IsEnabled = !manager.Entries().Any(a => string.Equals(Path.GetFileName(a.Executable), name + ".exe", StringComparison.OrdinalIgnoreCase)) };
+            item.Click += async (_, _) => await InstallNewCompanion(name);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private async Task InstallNewCompanion(string name)
+    {
+        var folder = CompanionRelease.DefaultFolder(name);
+        var location = new TextBlock { Text = folder, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,8,0,12) };
+        var browse = new Button { Content = "Choose another folder..." };
+        var install = new Button { Content = "Install", IsDefault = true, Margin = new Thickness(0,8,0,0) };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = "Install " + name + " in" });
+        panel.Children.Add(location);
+        panel.Children.Add(browse);
+        panel.Children.Add(install);
+        var editor = new Window { Owner = this, Title = "Install " + name, Width = 480,
+            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
+        ThemeSettings(editor);
+        browse.Click += (_, _) =>
+        {
+            var picker = new OpenFolderDialog { Title = "Choose installation folder for " + name };
+            if (picker.ShowDialog(editor) == true) location.Text = picker.FolderName;
+        };
+        install.Click += (_, _) => editor.DialogResult = true;
+        if (editor.ShowDialog() != true || busy || updatingViewers) return;
+        busy = true;
+        try
+        {
+            Refresh();
+            Status.Text = "Installing " + name + "...";
+            var path = Path.Combine(location.Text, name + ".exe");
+            if (File.Exists(path)) throw new IOException("This file already exists. Use Add existing application or choose another folder.");
+            ViewerUpdates.ClearCache();
+            var release = await CompanionRelease.Find(new AppEntry("", name, path, ""), newInstall: true)
+                ?? throw new IOException("No public release is available for " + name + ". You can still add an existing executable.");
+            await release.InstallNew(manager);
+            Status.Text = name + " installed.";
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Cannot install " + name, MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally { busy = false; Refresh(); }
+    }
+
+    private void AddExisting()
+    {
         var dialog = new OpenFileDialog { Filter = "Applications (*.exe)|*.exe", CheckFileExists = true };
         if (dialog.ShowDialog(this) != true) return;
         var name = new TextBox { Text = Path.GetFileNameWithoutExtension(dialog.FileName), Margin = new Thickness(0, 4, 0, 12) };

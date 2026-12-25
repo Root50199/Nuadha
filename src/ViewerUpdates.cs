@@ -328,9 +328,12 @@ internal static class ViewerUpdates
 // Release contract: portable, single-file Windows executable with matching version and GitHub digest.
 internal sealed record CompanionRelease(AppEntry Entry, Version Version, long Asset, string Digest)
 {
+    internal static string DefaultFolder(string name) =>
+        Path.Combine(AppContext.BaseDirectory, "Companions", name);
+
     internal static string? Repository(AppEntry app) => Path.GetFileName(app.Executable).ToLowerInvariant() switch
     {
-        "tuantimer.exe" => "TuanTimer", "looted.exe" => "Looted", "mabistonks.exe" => "MabiStonks",
+        "midirtl.exe" => "MidirTL", "tuantimer.exe" => "TuanTimer", "looted.exe" => "Looted", "mabistonks.exe" => "MabiStonks",
         "mabicharactersimulator.exe" => "MabinogiCharacterSimulator", "mabipartybuildercompanion.exe" => "Mabi-Content-Party-Builder", _ => null
     };
 
@@ -344,14 +347,14 @@ internal sealed record CompanionRelease(AppEntry Entry, Version Version, long As
     private static Version Installed(string path) =>
         ParseVersion(FileVersionInfo.GetVersionInfo(path).FileVersion ?? "");
 
-    internal static async Task<CompanionRelease?> Find(AppEntry app)
+    internal static async Task<CompanionRelease?> Find(AppEntry app, bool newInstall = false)
     {
         string repo = Repository(app)!;
         string? data = await ViewerUpdates.LatestRelease(repo);
         if (data == null) return null;
         using var doc = JsonDocument.Parse(data);
         var version = ParseVersion(doc.RootElement.GetProperty("tag_name").GetString()!);
-        if (version <= Installed(app.Executable)) return null;
+        if (!newInstall && version <= Installed(app.Executable)) return null;
         var file = Path.GetFileName(app.Executable);
         var asset = doc.RootElement.GetProperty("assets").EnumerateArray().SingleOrDefault(a =>
             string.Equals(a.GetProperty("name").GetString(),file,StringComparison.OrdinalIgnoreCase));
@@ -377,6 +380,22 @@ internal sealed record CompanionRelease(AppEntry Entry, Version Version, long As
             if (Convert.ToHexStringLower(hash) != digest)
                 throw new IOException("Release verification failed. Retry or contact the publisher.");
         }
+    }
+
+    internal async Task InstallNew(AppManager manager)
+    {
+        var path = Entry.Executable;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await DownloadVerified(Repository(Entry)!, Asset, Digest, stage);
+            if (Installed(stage) != Version) throw new IOException("Release version mismatch.");
+            File.Move(stage, path);
+            try { manager.Add(Entry.Name, path, ""); }
+            catch { File.Delete(path); throw; }
+        }
+        finally { File.Delete(stage); }
     }
 
     internal async Task Install(AppManager manager, bool restart)
