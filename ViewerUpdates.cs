@@ -12,6 +12,25 @@ internal static class ViewerUpdates
     private static readonly HttpClient Local = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 65536 };
 
+    internal static bool SafeForUpdate(JsonElement state)
+    {
+        if (!state.GetProperty("active").GetBoolean() || state.GetProperty("degraded").GetBoolean()
+            || state.TryGetProperty("dungeon", out _) || state.TryGetProperty("glenn_basic_id", out _)
+            || state.GetProperty("region").GetUInt32() is 0 or 10005 or 10007
+            || state.GetProperty("region_template").GetUInt32() is 926 or 4016 or 4022 or 4024 or 4062 or 4063 or 4064 or 4043 or 4044 or 4045 or 4046 or 4047 or 5033 or 5038)
+            return false;
+        foreach (string key in new[] { "region_path", "region_name", "region_map" })
+            if (state.TryGetProperty(key, out var field) && field.GetString() is string text &&
+                Regex.IsMatch(text, "dungeon|phantasm|new_rabbie01|gd1_senmag01|mnn_temple|tower_of_challenges|region_variation_714002", RegexOptions.IgnoreCase))
+                return false;
+        if (state.TryGetProperty("party_combat_at", out var combat) &&
+            state.GetProperty("server_time").GetDateTimeOffset() - combat.GetDateTimeOffset() < TimeSpan.FromSeconds(30))
+            return false;
+        var gauge = state.GetProperty("bachram");
+        return gauge.GetProperty("value").ValueKind == JsonValueKind.Number &&
+            (!gauge.TryGetProperty("rate", out var rate) || rate.GetDouble() <= 0);
+    }
+
     internal static bool Valid(string? value) => value is not null && Regex.IsMatch(value, @"\A[0-9a-f]{40}\z");
 
     internal static IEnumerable<(string Key,string Name,string Address)> Sources(Settings s)
@@ -342,8 +361,42 @@ public partial class MainWindow
 
     private bool available, checkFailed, releaseDiffers;
     private string updateReport = "";
+    private async Task<bool> GameplayClear(string? guest = null)
+    {
+        var source = manager.Selection;
+        var address = source.Address?.TrimEnd('/');
+        if (string.IsNullOrEmpty(address)) return false;
+        try
+        {
+            foreach (var url in new[] { address, guest?.TrimEnd('/') }.OfType<string>().Distinct())
+            {
+                using var roster = JsonDocument.Parse(await captureHttp.GetStringAsync(url + "/api/v2/clients"));
+                foreach (var client in roster.RootElement.GetProperty("clients").EnumerateArray())
+                {
+                    if (!client.GetProperty("active").GetBoolean()) continue;
+                    if (client.GetProperty("degraded").GetBoolean()) return false;
+                    var id = client.GetProperty("id").GetString()!;
+                    using var doc = JsonDocument.Parse(await captureHttp.GetStringAsync(url +
+                        "/api/v2/state?topics=context,timers&client=" + Uri.EscapeDataString(id)));
+                    if (doc.RootElement.GetProperty("client_id").GetString() != id ||
+                        !ViewerUpdates.SafeForUpdate(doc.RootElement)) return false;
+                }
+            }
+            return manager.Selection == source && !busy;
+        }
+        catch (Exception) { return false; }
+    }
+
     private async void ViewerUpdatesClicked(object sender, RoutedEventArgs e)
     {
+        async Task<bool> CanPrompt()
+        {
+            if (await GameplayClear()) return true;
+            ViewerUpdatesButton.Content = "Updates paused - waiting for clear game state";
+            ViewerUpdatesButton.ToolTip = "All active clients must be outside dungeons and out of combat. Check your Airgetlam source and connection if this persists.";
+            return false;
+        }
+        if (newerNuadha != null || releaseDiffers || available) { if (!await CanPrompt()) return; }
         if (newerNuadha != null) ReviewNuadha();
         if (checkFailed)
         {
@@ -353,13 +406,13 @@ public partial class MainWindow
             if (action == MessageBoxResult.Cancel) return;
             if (action == MessageBoxResult.Yes) { await CheckViewersAsync("retry",false); return; }
         }
-        if (releaseDiffers && MessageBox.Show(this,updateReport + "\n\nOpen the public release page to review the files? Keep newer custom builds.",
+        if (releaseDiffers && await CanPrompt() && MessageBox.Show(this,updateReport + "\n\nOpen the public release page to review the files? Keep newer custom builds.",
             "Airgetlam release",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)
         {
             try { Process.Start(new ProcessStartInfo(ViewerUpdates.Releases) { UseShellExecute = true }); }
             catch (Exception) { MessageBox.Show(this,ViewerUpdates.Releases); }
         }
-        if (!available) return;
+        if (!available || !await CanPrompt()) return;
         if (MessageBox.Show(this, "Install available updates? Airgetlam updates can briefly interrupt capture. Running apps will ask before restarting.",
             "Updates", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
             await CheckViewersAsync("both", true);
@@ -385,7 +438,7 @@ public partial class MainWindow
                 var status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,false);
                 if (status.StartsWith("Running ",StringComparison.Ordinal))
                 {
-                    if (Deploy())
+                    if (Deploy() && await GameplayClear(key == "wsl" ? WslAirgetlam.Viewer : settings.ProductionAddress))
                     {
                         ViewerUpdatesButton.Content = "Updating Airgetlam...";
                         status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,true);
@@ -407,7 +460,7 @@ public partial class MainWindow
                 string label = $"{app.Name} {update.Version}";
                 pending.Add(app.Name);
                 notes.Add(label + " available");
-                if (!Deploy()) return;
+                if (!Deploy() || !await GameplayClear()) return;
                 bool running = AppManager.UpdateState(app) == "running";
                 if (running)
                 {
@@ -469,7 +522,7 @@ public partial class MainWindow
                     {
                         newerNuadha = latest.ToString(3);
                         notes.Add("Nuadha " + newerNuadha + " available");
-                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible) ReviewNuadha();
+                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) ReviewNuadha();
                     }
                 }
             }

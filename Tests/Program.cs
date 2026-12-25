@@ -9,6 +9,19 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+foreach (var (region, rate, dungeon, recent, allowUpdate) in new[] {
+    (14, 0, false, false, true), (0, 0, false, false, false),
+    (14, 1, false, false, false), (14, 0, true, false, false), (14, 0, false, true, false) })
+{
+    var snapshot = new Dictionary<string,object> { ["active"]=true, ["degraded"]=false,
+        ["region"]=region, ["region_template"]=0, ["bachram"]=new {value=5, rate}, ["server_time"]=DateTimeOffset.UtcNow };
+    if (dungeon) snapshot["dungeon"]=new {};
+    if (recent) snapshot["party_combat_at"]=DateTimeOffset.UtcNow;
+    if (ViewerUpdates.SafeForUpdate(System.Text.Json.JsonSerializer.SerializeToElement(snapshot)) != allowUpdate)
+        throw new Exception("Unexpected gameplay update decision");
+}
+if (Environment.GetEnvironmentVariable("NUADHA_TEST_GAMEPLAY")=="1") return;
+
 if(Environment.GetEnvironmentVariable("NUADHA_TEST_PYTHON")=="1")
     Console.WriteLine("Packet reader Python: " + (await MainWindow.ReaderPython() ?? throw new Exception("No compatible Python found.")));
 
