@@ -1,7 +1,7 @@
 [Setup]
 AppId=Nuadha
 AppName=Nuadha
-AppVersion=1.0.5
+AppVersion=1.0.6
 DisableReadyPage=yes
 DisableFinishedPage=yes
 DefaultDirName={localappdata}\Programs\Nuadha
@@ -53,6 +53,39 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 Filename: "{app}\Nuadha.exe"; WorkingDir: "{app}"; Flags: nowait; Check: Updating or WizardIsTaskSelected('launch')
 
 [Code]
+function ExpandEnvironmentStrings(Source, Dest: String; Count: Cardinal): Cardinal;
+  external 'ExpandEnvironmentStringsW@kernel32.dll stdcall';
+
+function ExpandDestination(Value: String): String;
+var
+  Buffer: String;
+  Size: Cardinal;
+begin
+  Result := Value;
+  if Pos('%', Value) = 0 then exit;
+  SetLength(Buffer, 32768);
+  Size := ExpandEnvironmentStrings(Value, Buffer, 32768);
+  if (Size > 1) and (Size <= 32768) then
+    Result := Copy(Buffer, 1, Size - 1);
+end;
+
+procedure DestinationChanged(Sender: TObject);
+var
+  Expanded: String;
+begin
+  Expanded := ExpandDestination(WizardForm.DirEdit.Text);
+  if Expanded <> WizardForm.DirEdit.Text then begin
+    WizardForm.DirEdit.Text := Expanded;
+    WizardForm.DirEdit.SelStart := Length(Expanded);
+  end;
+end;
+
+function IsExtractionDir(Dir: String): Boolean;
+begin
+  StringChangeEx(Dir, '/', '\', True);
+  Result := Pos('\.net\nuadha\', Lowercase(AddBackslash(Dir))) > 0;
+end;
+
 function Updating: Boolean;
 var
   I: Integer;
@@ -61,7 +94,7 @@ begin
   for I := 1 to ParamCount do
     if (CompareText(ParamStr(I), '/UPDATE') = 0) or
        ((CompareText(Copy(ParamStr(I), 1, 5), '/DIR=') = 0) and
-        FileExists(AddBackslash(Copy(ParamStr(I), 6, MaxInt)) + 'Nuadha.exe')) then
+        FileExists(AddBackslash(ExpandDestination(Copy(ParamStr(I), 6, MaxInt))) + 'Nuadha.exe')) then
       Result := True;
 end;
 
@@ -76,6 +109,10 @@ var
 begin
   Result := '';
   if Updating then Sleep(1000);
+  if IsExtractionDir(WizardDirValue) then begin
+    Result := 'Choose a permanent installation folder outside the .NET cache.';
+    exit;
+  end;
   ExtractTemporaryFile('Clean-OldRuntime.ps1');
   if FileExists(ExpandConstant('{app}\Nuadha.exe')) and FileExists(ExpandConstant('{app}\Nuadha.deps.json')) then
     FileCopy(ExpandConstant('{app}\Nuadha.deps.json'), ExpandConstant('{tmp}\previous.json'), False);
@@ -106,7 +143,17 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  Dir: String;
 begin
+  WizardForm.DirEdit.OnChange := @DestinationChanged;
+  DestinationChanged(WizardForm.DirEdit);
+  if IsExtractionDir(WizardForm.DirEdit.Text) then begin
+    if not RegQueryStringValue(HKCU, 'Software\Nuadha\Install', 'Directory', Dir) or
+       IsExtractionDir(Dir) or not FileExists(AddBackslash(Dir) + 'Nuadha.exe') then
+      Dir := ExpandConstant('{localappdata}\Programs\Nuadha');
+    WizardForm.DirEdit.Text := Dir;
+  end;
   RestoreChoice('Reports', 'reports');
   RestoreChoice('Admin', 'admin');
   RestoreChoice('UpdateChoice', 'updates');

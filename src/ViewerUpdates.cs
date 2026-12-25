@@ -463,7 +463,6 @@ public partial class MainWindow
             using var check = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
             if (!check.RootElement.GetProperty("running").GetBoolean()) throw new IOException("Capture did not resume.");
         }
-        if (!await GameplayClear(address)) throw new IOException("Waiting for clear game state. Retry when safe.");
         await Control("stop");
         bool replaced = false;
         try
@@ -489,7 +488,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task InstallUpdates(bool managerOnly = false)
+    private async Task InstallUpdates(bool manual)
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Nuadha");
         var errors = new List<string>();
@@ -520,7 +519,7 @@ public partial class MainWindow
         ViewerUpdatesButton.IsEnabled = false;
         try
         {
-            if (!managerOnly && parserMetadata != null)
+            if (manual && parserMetadata != null)
             {
                 var revision = ViewerUpdates.ReleaseInfo(parserMetadata).Revision;
                 foreach (var target in parserTargets)
@@ -542,7 +541,6 @@ public partial class MainWindow
                             var head = await ViewerUpdates.LatestAsync();
                             if (!head.StartsWith(revision, StringComparison.Ordinal))
                                 throw new IOException("Private main differs from the release. Update this developer build separately.");
-                            if (!await GameplayClear(target.Address)) throw new IOException("Waiting for clear game state. Retry when safe.");
                             ViewerUpdatesButton.Content = "Installing on " + target.Name + "...";
                             var status = await ViewerUpdates.CheckAsync(target.Key, target.Address, head, true);
                             LogUpdates(target.Name + " - " + status, true);
@@ -556,20 +554,22 @@ public partial class MainWindow
                     }
                 }
             }
-            if (errors.Count > 0 && await GameplayClear())
+            if (errors.Count > 0)
                 MessageBox.Show(this, string.Join("\n", errors), "Airgetlam update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
             if (newerNuadha != null && managerMetadata != null)
             {
                 var setup = await Save("Nuadha", managerMetadata, "Nuadha-Setup-win-x64.exe");
-                if (!await GameplayClear()) return;
+                if (!manual && !await GameplayClear()) return;
                 promptedNuadha = newerNuadha;
                 if (MessageBox.Show(this, "Close Nuadha and install " + newerNuadha + " now?", "Nuadha update",
-                    MessageBoxButton.YesNo) != MessageBoxResult.Yes || !await GameplayClear()) return;
+                    MessageBoxButton.YesNo) != MessageBoxResult.Yes || (!manual && !await GameplayClear())) return;
                 var installer = new ProcessStartInfo(setup.File) { UseShellExecute = true };
                 installer.ArgumentList.Add("/UPDATE");
                 installer.ArgumentList.Add("/VERYSILENT");
                 installer.ArgumentList.Add("/NORESTART");
-                installer.ArgumentList.Add("/DIR=" + Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
+                var installDir = Path.GetDirectoryName(Environment.ProcessPath);
+                if (string.IsNullOrEmpty(installDir)) throw new IOException("Cannot locate Nuadha.exe. Run setup manually.");
+                installer.ArgumentList.Add("/DIR=" + installDir);
                 if (Process.Start(installer) == null) throw new IOException("Could not start Nuadha setup.");
                 System.Windows.Application.Current.Shutdown();
             }
@@ -577,7 +577,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             ViewerUpdatesButton.ToolTip = ex.Message;
-            if (await GameplayClear()) MessageBox.Show(this, ex.Message, "Update failed");
+            if (manual || await GameplayClear()) MessageBox.Show(this, ex.Message, "Update failed");
         }
         finally { ViewerUpdatesButton.Content = previous; ViewerUpdatesButton.IsEnabled = true; }
     }
@@ -621,19 +621,12 @@ public partial class MainWindow
 
     private async void ViewerUpdatesClicked(object sender, RoutedEventArgs e)
     {
-        async Task<bool> CanPrompt()
-        {
-            if (await GameplayClear()) return true;
-            ViewerUpdatesButton.Content = "Updates paused - waiting for clear game state";
-            ViewerUpdatesButton.ToolTip = "Check for combat or dungeons on all clients. Local characters need a known location. Click to retry.";
-            return false;
-        }
-        if (newerNuadha != null || releaseDiffers || available) { if (!await CanPrompt()) return; }
+        if (updatingViewers || busy) return;
         if (newerNuadha != null || releaseDiffers)
         {
             if (updatingViewers || busy) return;
             updatingViewers = true;
-            try { await InstallUpdates(); }
+            try { await InstallUpdates(manual: true); }
             finally { updatingViewers = false; }
             if (!available) { await CheckViewersAsync("retry",false); return; }
         }
@@ -645,7 +638,7 @@ public partial class MainWindow
             if (action == MessageBoxResult.Cancel) return;
             if (action == MessageBoxResult.Yes) { await CheckViewersAsync("retry",false); return; }
         }
-        if (!available || !await CanPrompt()) return;
+        if (!available) return;
         if (MessageBox.Show(this, "Install available updates? Airgetlam updates can briefly interrupt capture. Running apps will ask before restarting.",
             "Updates", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
             await CheckViewersAsync("both", true);
@@ -673,7 +666,7 @@ public partial class MainWindow
                 var status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,false);
                 if (status.StartsWith("Running ",StringComparison.Ordinal))
                 {
-                    if (Deploy() && await GameplayClear(key == "wsl" ? WslAirgetlam.Viewer : settings.ProductionAddress))
+                    if (Deploy() && (manual || await GameplayClear(key == "wsl" ? WslAirgetlam.Viewer : settings.ProductionAddress)))
                     {
                         ViewerUpdatesButton.Content = "Updating Airgetlam...";
                         status = await ViewerUpdates.CheckAsync(key,settings.ProductionAddress,head,true);
@@ -695,7 +688,7 @@ public partial class MainWindow
                 string label = $"{app.Name} {update.Version}";
                 pending.Add(app.Name); alerts.Add(label);
                 notes.Add(label + " available");
-                if (!Deploy() || !await GameplayClear()) return;
+                if (!Deploy() || (!manual && !await GameplayClear())) return;
                 bool running = AppManager.UpdateState(app) == "running";
                 if (running)
                 {
@@ -760,7 +753,7 @@ public partial class MainWindow
                         managerMetadata = data;
                         newerNuadha = latest.ToString(3);
                         notes.Add("Nuadha " + newerNuadha + " available");
-                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) await InstallUpdates(managerOnly: true);
+                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) await InstallUpdates(manual: false);
                     }
                 }
             }
