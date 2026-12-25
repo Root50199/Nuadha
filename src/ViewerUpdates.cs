@@ -71,8 +71,10 @@ internal static class ViewerUpdates
     internal static void ClearCache() => cache.Clear();
     internal static async Task<string?> LatestRelease(string repo)
     {
-        if (cache.TryGetValue(repo,out var hit) && hit.Until > DateTime.UtcNow) return hit.Data;
-        using var response = await Public.GetAsync($"https://api.github.com/repos/Root50199/{repo}/releases/latest");
+        if (repo != "Nuadha" && cache.TryGetValue(repo,out var hit) && hit.Until > DateTime.UtcNow) return hit.Data;
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/Root50199/{repo}/releases/latest");
+        if (repo == "Nuadha") request.Headers.CacheControl = new() { NoCache = true };
+        using var response = await Public.SendAsync(request);
         string? data = null;
         if (response.StatusCode != System.Net.HttpStatusCode.NotFound)
         {
@@ -595,11 +597,31 @@ public partial class MainWindow
                 MessageBox.Show(this, string.Join("\n", errors), "Airgetlam update failed", MessageBoxButton.OK, MessageBoxImage.Warning);
             if (newerNuadha != null && managerMetadata != null)
             {
-                var setup = await Save("Nuadha", managerMetadata, "Nuadha-Setup-win-x64.exe");
-                if (!manual && !await GameplayClear()) return;
-                promptedNuadha = newerNuadha;
-                if (MessageBox.Show(this, "Close Nuadha and install " + newerNuadha + " now?", "Nuadha update",
-                    MessageBoxButton.YesNo) != MessageBoxResult.Yes || (!manual && !await GameplayClear())) return;
+                async Task<Version> RefreshManager()
+                {
+                    var data = await ViewerUpdates.LatestRelease("Nuadha")
+                        ?? throw new IOException("No Nuadha release available. Retry later.");
+                    using var doc = JsonDocument.Parse(data);
+                    var version = CompanionRelease.ParseVersion(doc.RootElement.GetProperty("tag_name").GetString()!);
+                    if (version < CompanionRelease.ParseVersion(newerNuadha!))
+                        throw new IOException("GitHub returned an older Nuadha release. Retry later.");
+                    managerMetadata = data;
+                    newerNuadha = version.ToString(3);
+                    return version;
+                }
+                if (manual) await RefreshManager();
+                while (true)
+                {
+                    if (!manual && !await GameplayClear()) return;
+                    var offered = CompanionRelease.ParseVersion(newerNuadha!);
+                    promptedNuadha = newerNuadha;
+                    if (MessageBox.Show(this, "Close Nuadha and install " + newerNuadha + " now?", "Nuadha update",
+                        MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                    // A confirmation can stay open through multiple releases.
+                    if (await RefreshManager() == offered) break;
+                }
+                var setup = await Save("Nuadha", managerMetadata!, "Nuadha-Setup-win-x64.exe");
+                if (!manual && !await GameplayClear()) { promptedNuadha = null; return; }
                 var installer = new ProcessStartInfo(setup.File) { UseShellExecute = true };
                 installer.ArgumentList.Add("/UPDATE");
                 installer.ArgumentList.Add("/VERYSILENT");
@@ -818,7 +840,7 @@ public partial class MainWindow
         }
         ViewerUpdatesButton.IsEnabled = newerNuadha != null || available || failed || releaseDiffers;
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(ViewerUpdatesButton,true);
-        ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:MM/dd/yy h:mm:ss tt}. Checks every five minutes. Public releases refresh every 15 minutes.\n{report}";
+        ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:MM/dd/yy h:mm:ss tt}. Checks every five minutes. Nuadha checks GitHub each time. Other releases refresh every 15 minutes.\n{report}";
         LogUpdates(report, manual);
     }
 
