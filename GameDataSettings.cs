@@ -367,6 +367,24 @@ public partial class MainWindow
         export.Click += (_, _) => ExportApiCredentials(window);
         advanced.Children.Add(export);
         panel.Children.Add(new Expander { Header = "Advanced", Content = advanced, Margin = new Thickness(0, 10, 0, 0) });
+        var footer = new TextBlock { Margin = new Thickness(0, 16, 0, 4), FontSize = 12 };
+        footer.Inlines.Add("By ROOT50199    ");
+        const string repositoryUrl = "https://github.com/Root50199/Nuadha";
+        var repoLink = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("GitHub repository"))
+        {
+            Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+            ToolTip = repositoryUrl
+        };
+        repoLink.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(repositoryUrl) { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show(window, "Open this address in your browser:\n" + repositoryUrl, "Nuadha");
+            }
+        };
+        footer.Inlines.Add(repoLink);
+        panel.Children.Add(footer);
         window.ShowDialog();
     }
 
