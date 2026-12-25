@@ -116,7 +116,20 @@ internal sealed partial class AppManager
         try
         {
             var next = CompanionRouting.Resolve(source, settings.ProductionAddress, detected ?? settings.RemoteAddress);
-            await CompanionRouting.VerifyAsync(next);
+            try
+            {
+                await CompanionRouting.VerifyAsync(next);
+            }
+            catch (HttpRequestException ex) when (source == "wsl" &&
+                ex.GetBaseException() is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+            {
+                if (settings.Airgetlam is null)
+                    throw new InvalidOperationException("Run Local WSL 2 setup on this PC first.");
+                var viewer = await ControlLockedAsync(WslAirgetlam.Id, "start");
+                if (viewer.State != "running")
+                    throw new InvalidOperationException(viewer.Error ?? "Debian viewer failed to start.");
+                await CompanionRouting.VerifyAsync(next);
+            }
             var targets = Entries().Where(CompanionRouting.Supports).Select(Status).ToArray();
             lock (gate)
             {
@@ -171,7 +184,7 @@ public partial class MainWindow
             item.Click += async (_, _) =>
             {
                 if (busy || MessageBox.Show(this,
-                    $"Use {label} {choice.Address} for all companions? Running companions will restart. Save changes first.",
+                    $"Use {label} {choice.Address} for all companions? {(key == "wsl" ? "Nuadha will start the local Debian viewer if stopped. " : "")}Running companions will restart. Save changes first.",
                     "Switch Airgetlam source", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                 busy = true;
                 try
@@ -182,7 +195,7 @@ public partial class MainWindow
                     Status.Text = change.Errors.Length == 0 ? $"Source saved. Restarted {change.Restarted.Length} companions."
                         : "Source saved. Check these companions: " + string.Join(" / ", change.Errors);
                 }
-                catch (Exception ex) { Status.Text = ex.Message; }
+                catch (Exception ex) { Status.Text = $"Switch failed. Current source: {manager.Selection.Address ?? "App defaults"}. {ex.Message}"; }
                 finally { busy = false; Refresh(); }
             };
             bool configured = settings.CompanionSource == key || key switch
