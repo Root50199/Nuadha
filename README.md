@@ -2,6 +2,8 @@
 
 Nuadha launches your Mabinogi companion apps and connects them to Airgetlam, the game data parser.
 
+![Nuadha with Looted and MabiStonks running](docs/nuadha.png)
+
 1. Download the [Windows release](https://github.com/Root50199/Nuadha/releases/latest), run **Nuadha-Setup-win-x64.exe** and choose your installation folder. Close Nuadha before installing over an existing copy.
 2. Follow the setup wizard. **Local WSL 2** is the easiest option for one PC.
 3. Choose **Add application**, select a companion and click **Launch**.
