@@ -10,6 +10,23 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        if (!Nuadha.MainWindow.IsAdministrator && InstallPreferences.Read("Admin") == 1)
+        {
+            try
+            {
+                var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+                    { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(Environment.ProcessPath!)! };
+                foreach (var arg in e.Args) start.ArgumentList.Add(arg);
+                System.Diagnostics.Process.Start(start);
+                Shutdown();
+                return;
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                if (MessageBox.Show("Start without administrator access this time?", "Nuadha",
+                    MessageBoxButton.YesNo) != MessageBoxResult.Yes) { Shutdown(); return; }
+            }
+        }
         diagnostics = Diagnostics.Start();
         base.OnStartup(e);
         try
@@ -32,6 +49,7 @@ public partial class App : Application
             if (instance is null) { Shutdown(); return; }
             bool firstRun = !File.Exists(Path.Combine(SettingsStore.DirectoryPath, "settings.json"));
             var settings = SettingsStore.Load();
+            InstallPreferences.ApplyUpdates(settings);
             var manager = new AppManager(settings);
             var api = await ControlApi.StartAsync(manager, settings, SettingsStore.GetCertificate(settings));
             var window = new MainWindow(manager, settings, api);

@@ -9,6 +9,11 @@ internal static class Diagnostics
     internal static IDisposable? Start()
     {
         var dsn = Environment.GetEnvironmentVariable("NUADHA_SENTRY_DSN");
+        var permission = InstallPreferences.Read("Reports");
+        if (permission == 0) return null;
+        if (permission == 1)
+            dsn = typeof(App).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                .Cast<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "ReportsDsn")?.Value;
         if (string.IsNullOrWhiteSpace(dsn)) return null;
         try
         {

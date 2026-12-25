@@ -28,6 +28,7 @@
     <Compile Include="..\TrayController.cs" Link="TrayController.cs" />
     <Compile Include="..\SingleInstance.cs" Link="SingleInstance.cs" />
     <Compile Include="..\MainWindow.xaml.cs" Link="MainWindow.xaml.cs" />
+    <Compile Include="..\InstallPreferences.cs" Link="InstallPreferences.cs" />
     <Compile Include="..\GameDataSettings.cs" Link="GameDataSettings.cs" />
     <Compile Include="..\SetupTools.cs" Link="SetupTools.cs" />
     <Compile Include="..\HyperVSetup.cs" Link="HyperVSetup.cs" />

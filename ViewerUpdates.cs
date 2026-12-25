@@ -62,6 +62,21 @@ internal static class ViewerUpdates
         return data;
     }
 
+    internal static string VersionLabel(string revision)
+    {
+        if (Valid(revision) && cache.TryGetValue("Airgetlam-Releases", out var entry) && entry.Data != null)
+        {
+            try
+            {
+                var release = ReleaseInfo(entry.Data);
+                if (revision.StartsWith(release.Revision, StringComparison.OrdinalIgnoreCase))
+                    return "ver. " + release.Tag.TrimStart('v');
+            }
+            catch (Exception) { /* Unavailable release metadata should never hide capture status. */ }
+        }
+        return "ver. unverified";
+    }
+
     internal static (string Tag,string Revision) ReleaseInfo(string data)
     {
         using var doc = JsonDocument.Parse(data);

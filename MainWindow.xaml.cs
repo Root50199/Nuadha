@@ -168,6 +168,7 @@ public partial class MainWindow : Window
         this.settings = settings;
         this.api = api;
         InitializeComponent();
+        NuadhaVersion.Text = $"Nuadha ver. {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
         ApplyChrome(this, CaptionButtons);
         SourceInitialized += (_, _) => RestorePlacement();
         Closing += (_, _) => SavePlacement();
@@ -254,7 +255,7 @@ public partial class MainWindow : Window
             var revision = root.GetProperty("revision").GetString() ?? "";
             var options = root.GetProperty("settings");
             string Field(string key, string fallback) => options.GetProperty(key).GetString() is { Length: > 0 } s ? s : fallback;
-            CaptureState.Text = $"Airgetlam ({source.Source})   {label}    {active} active   {degraded} degraded   Build {revision[..Math.Min(10,revision.Length)]}";
+            CaptureState.Text = $"Airgetlam ({source.Source})   {label}    {active} active   {degraded} degraded   {ViewerUpdates.VersionLabel(revision)}   Build {revision[..Math.Min(10,revision.Length)]}";
             var adapters = new List<string> { Field("device","No adapter"), Field("monitor_device","") };
             if (options.TryGetProperty("extra_devices", out var extra))
                 adapters.AddRange(extra.EnumerateArray().Select(item => item.GetString() ?? ""));

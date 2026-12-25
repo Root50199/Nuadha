@@ -126,7 +126,12 @@ public partial class MainWindow
                 IsChecked = settings.AutoUpdateApps, Margin = new Thickness(0,0,0,5) };
             automatic.Click += (_,_) =>
             {
-                try { manager.SetAutoUpdates(automatic.IsChecked == true); }
+                try
+                {
+                    manager.SetAutoUpdates(automatic.IsChecked == true);
+                    if (InstallPreferences.Read("UpdateChoice") != null)
+                        InstallPreferences.Write("UpdateChoice", settings.AutoUpdateApps);
+                }
                 catch (Exception ex)
                 {
                     automatic.IsChecked = settings.AutoUpdateApps;
@@ -134,6 +139,19 @@ public partial class MainWindow
                 }
             };
             panel.Children.Add(automatic);
+            void Preference(string key, string label)
+            {
+                if (InstallPreferences.Read(key) is not int current) return;
+                var box = new CheckBox { Content = label, IsChecked = current == 1 };
+                box.Click += (_,_) =>
+                {
+                    try { InstallPreferences.Write(key, box.IsChecked == true); }
+                    catch (Exception ex) { box.IsChecked = box.IsChecked != true; MessageBox.Show(window, ex.Message); }
+                };
+                panel.Children.Add(box);
+            }
+            Preference("Reports", "Send anonymous Nuadha error reports to Sentry (next start)");
+            Preference("Admin", "Always run as administrator (next start)");
             panel.Children.Add(new TextBlock { Text = "Airgetlam updates can briefly interrupt capture on both guests. Running companions ask before restarting. Closed apps update in place.",
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,12) });
         }
