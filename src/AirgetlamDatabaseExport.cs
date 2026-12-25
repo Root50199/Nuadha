@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -33,7 +33,7 @@ internal static class AirgetlamDatabaseExport
     };
 
     internal static async Task TransferAsync(string pairingPath, string role, Func<long, Stream> destination,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool localOnly = false)
     {
         FileName(role);
         if (!File.Exists(pairingPath))
@@ -44,6 +44,7 @@ internal static class AirgetlamDatabaseExport
             address.AbsolutePath != "/" || address.UserInfo.Length != 0 || address.Query.Length != 0 || address.Fragment.Length != 0 ||
             !ValidHex(pairing.Token) || !ValidHex(pairing.Fingerprint))
             throw new InvalidDataException("The Airgetlam pairing file is invalid.");
+        if (localOnly && !address.IsLoopback) throw new InvalidDataException("Select a local WSL export pairing file.");
         byte[] fingerprint = Convert.FromHexString(pairing.Fingerprint);
         using var handler = new HttpClientHandler
         {
@@ -91,7 +92,7 @@ internal static class AirgetlamDatabaseExport
         try
         {
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
-                await TransferAsync(pairingPath, role, _ => file, cancellationToken);
+                await TransferAsync(pairingPath, role, _ => file, cancellationToken, localOnly: true);
             File.Move(temporary, destination);
         }
         finally { File.Delete(temporary); }

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 
@@ -20,9 +20,19 @@ public partial class MainWindow
         var general = Section("General - Airgetlam (WSL 2)");
         var resume = new CheckBox { Content = "Start capture automatically when the WSL viewer starts", IsChecked = profile.ResumeCapture };
         general.Children.Add(resume);
-        var backup = Section("Backup & Restore - Airgetlam (WSL 2)");
+        var selected = manager.Selection;
+        bool remote = selected.Source is "production" or "remote";
+        string target = remote ? selected.Address! : selected.Source == "wsl" ? "WSL 2 (Debian)" : "Select a source first";
+        var backup = Section("Backup & Restore - " + target);
+        var account = new TextBox();
+        if (remote)
+        {
+            Note(backup, "Guest SSH username (requires a trusted SSH key and nuadha-history on the guest, see README). For forwarded addresses select the guest directly by LAN address.");
+            backup.Children.Add(account);
+        }
+        if (selected.Address == null) { Note(backup, target); backup.IsEnabled = false; }
         Note(backup, "Export saves a snapshot. Merge adds missing records and uses newer observations. Private snapshots require the matching installation key. Use only trusted files.");
-        Note(backup, "Merge and purge briefly stop a running WSL viewer. Capture may miss packets. Export a backup first.");
+        Note(backup, remote ? "Stop the guest viewer before merging, updating or purging. Restart it manually afterward. Export a backup first." : "Merge and purge briefly stop a running WSL viewer. Capture may miss packets. Export a backup first.");
         var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var progress = new ProgressBar { Height = 8, Margin = new Thickness(0, 6, 0, 4), Visibility = Visibility.Collapsed };
         bool busy = false;
@@ -55,11 +65,11 @@ public partial class MainWindow
                             file = picker.FileName;
                         }
                         string question = purge
-                            ? $"Permanently delete ALL current {role} history in Debian? This cannot be undone. " +
+                            ? $"Permanently delete ALL current {role} history on {target}? This cannot be undone. " +
                               (role == "private" ? "This includes inventory, auctions and saved game state." : "Public profiles may reappear from private history.")
-                            : action == "Update" ? "Download the general database from Airgetlam Releases and merge newer observations into Debian? Existing newer records are kept."
-                            : $"Merge this file into WSL {role} history?\n{file}";
-                        if (MessageBox.Show(dialog, question + "\n\nA running viewer will restart and may miss packets.",
+                            : action == "Update" ? $"Download the general database from Airgetlam Releases and merge newer observations into {target}? Existing newer records are kept."
+                            : $"Merge this file into {role} history on {target}?\n{file}";
+                        if (MessageBox.Show(dialog, question + (remote ? "\n\nThe guest viewer must be stopped." : "\n\nA running viewer will restart and may miss packets."),
                             action + " " + role + " history", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                     }
                     busy = true;
@@ -86,7 +96,17 @@ public partial class MainWindow
                     result.BringIntoView();
                     try
                     {
-                        if (action == "Export")
+                        if (manager.Selection != selected || selected.Address == null)
+                            throw new InvalidOperationException("Source changed. Reopen settings.");
+                        if (remote)
+                        {
+                            var user = account.Text.Trim();
+                            if (action == "Update")
+                                file = (await ParserRelease.GeneralSeed(Report) ?? throw new System.IO.IOException("No general database available.")).File;
+                            Step($"{action} on {target} via SSH...");
+                            await RemoteHistory.RunAsync(new Uri(target), user, role, action == "Update" ? "Merge" : action, file);
+                        }
+                        else if (action == "Export")
                             await AirgetlamDatabaseExport.SaveAsync(AirgetlamDatabaseExport.PairingPath(settings.AirgetlamExportPairing), role, file!, CancellationToken.None);
                         else if (action == "Update")
                         {

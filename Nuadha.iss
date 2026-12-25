@@ -1,7 +1,7 @@
-[Setup]
+﻿[Setup]
 AppId=Nuadha
 AppName=Nuadha
-AppVersion=1.0.16
+AppVersion=1.0.17
 DisableReadyPage=yes
 DisableFinishedPage=yes
 DefaultDirName={localappdata}\Programs\Nuadha
