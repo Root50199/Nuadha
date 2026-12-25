@@ -73,7 +73,7 @@ internal static class ViewerUpdates
     {
         if (repo != "Nuadha" && cache.TryGetValue(repo,out var hit) && hit.Until > DateTime.UtcNow) return hit.Data;
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/Root50199/{repo}/releases/latest");
-        if (repo == "Nuadha") request.Headers.CacheControl = new() { NoCache = true };
+        request.Headers.CacheControl = new() { NoCache = true };
         using var response = await Public.SendAsync(request);
         string? data = null;
         if (response.StatusCode != System.Net.HttpStatusCode.NotFound)
@@ -395,7 +395,7 @@ internal sealed record CompanionRelease(AppEntry Entry, Version Version, long As
 
 public partial class MainWindow
 {
-    private readonly System.Windows.Threading.DispatcherTimer viewerPoll = new() { Interval = TimeSpan.FromMinutes(5) };
+    private readonly System.Windows.Threading.DispatcherTimer viewerPoll = new() { Interval = TimeSpan.FromHours(6) };
     private bool updatingViewers;
     private readonly System.Windows.Threading.DispatcherTimer noticeRetry = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly HashSet<string> announced = new();
@@ -681,6 +681,11 @@ public partial class MainWindow
     private async void ViewerUpdatesClicked(object sender, RoutedEventArgs e)
     {
         if (updatingViewers || busy) return;
+        if (newerNuadha == null && !releaseDiffers && !available && !checkFailed)
+        {
+            await CheckViewersAsync("retry", false);
+            return;
+        }
         if (newerNuadha != null || releaseDiffers)
         {
             if (updatingViewers || busy) return;
@@ -716,7 +721,7 @@ public partial class MainWindow
         parserTargets.Clear();
         releaseDiffers = false;
         bool Deploy() => manual || (selection != "retry" && settings.AutoUpdateApps);
-        if (selection == "retry") ViewerUpdates.ClearCache();
+        if (manual || selection == "retry") ViewerUpdates.ClearCache();
 #if NUADHA_DEVELOPMENT
         async Task CheckGuest(string key, string title, string head)
         {
@@ -813,7 +818,7 @@ public partial class MainWindow
                         managerMetadata = data;
                         newerNuadha = latest.ToString(3);
                         notes.Add("Nuadha " + newerNuadha + " available");
-                        if (settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) await InstallUpdates(manual: false);
+                        if (selection != "retry" && settings.AutoUpdateApps && promptedNuadha != newerNuadha && IsVisible && await GameplayClear()) await InstallUpdates(manual: false);
                     }
                 }
             }
@@ -838,10 +843,10 @@ public partial class MainWindow
             noticeRetry.Start();
             _ = NotifyWhenClear();
         }
-        ViewerUpdatesButton.IsEnabled = newerNuadha != null || available || failed || releaseDiffers;
+        ViewerUpdatesButton.IsEnabled = true;
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(ViewerUpdatesButton,true);
-        ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:MM/dd/yy h:mm:ss tt}. Checks every five minutes. Nuadha checks GitHub each time. Other releases refresh every 15 minutes.\n{report}";
-        LogUpdates(report, manual);
+        ViewerUpdatesButton.ToolTip = $"Checked at {DateTime.Now:MM/dd/yy h:mm:ss tt}. Checks at startup and every six hours. Click Up to date to check now.\n{report}";
+        LogUpdates(report, manual || selection == "retry");
     }
 
     private static void LogUpdates(string report, bool manual)
