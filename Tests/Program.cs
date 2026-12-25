@@ -9,6 +9,13 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+var linuxHash = new string('a', 64);
+var linuxRelease = """{"assets":[{"name":"airgetlam.exe","digest":"sha256:other"},{"name":"airgetlam","digest":"sha256:HASH"}]}""".Replace("HASH", linuxHash);
+if (!ViewerUpdates.OfflineMatches(linuxRelease, linuxHash) || ViewerUpdates.OfflineMatches(linuxRelease, new string('b', 64)))
+    throw new Exception("Offline Linux version comparison failed");
+try { ViewerUpdates.OfflineMatches(linuxRelease, ""); throw new Exception("Accepted missing installed hash"); }
+catch (InvalidDataException) { }
+
 foreach (var (region, rate, dungeon, recent, allowUpdate) in new[] {
     (14, 0, false, false, true), (0, 0, false, false, false),
     (14, 1, false, false, false), (14, 0, true, false, false), (14, 0, false, true, false) })

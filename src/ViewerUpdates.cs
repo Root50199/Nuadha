@@ -109,6 +109,18 @@ internal static class ViewerUpdates
         return (tag,match.Groups[1].Value.ToLowerInvariant());
     }
 
+    internal static bool OfflineMatches(string metadata, string installed)
+    {
+        using var doc = JsonDocument.Parse(metadata);
+        var asset = doc.RootElement.GetProperty("assets").EnumerateArray()
+            .SingleOrDefault(a => a.GetProperty("name").GetString() == "airgetlam");
+        if (asset.ValueKind != JsonValueKind.Object || !asset.TryGetProperty("digest", out var hash) ||
+            hash.GetString() is not string digest || !Regex.IsMatch(digest, @"\Asha256:[a-f0-9]{64}\z") ||
+            !Regex.IsMatch(installed, @"\A[a-f0-9]{64}\z"))
+            throw new InvalidDataException("Cannot verify the Debian installation against the Linux release checksum.");
+        return digest[7..] == installed;
+    }
+
     internal static async Task<bool> Matches(string address,string revision)
     {
         using var doc = JsonDocument.Parse(await Local.GetStringAsync(address + "/api/v2/"));
@@ -423,7 +435,25 @@ public partial class MainWindow
     private readonly List<(string Key, string Name, string Address)> parserTargets = new();
     private string? parserMetadata, managerMetadata;
 
-    private async Task InstallPackagedParser(string file, string digest, string revision)
+    private static async Task<(bool Matches, bool Offline)> CheckParser(
+        (string Key, string Name, string Address) target, string revision, string metadata)
+    {
+        try { return (await ViewerUpdates.Matches(target.Address, revision), false); }
+        catch (HttpRequestException ex) when (target.Key == "wsl" &&
+            ex.InnerException is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused })
+        {
+            var installed = await Debian("""
+                cd /opt/airgetlam
+                test -f .nuadha-release && test -x airgetlam || { echo 'Start the WSL viewer or complete Debian setup.' >&2; exit 1; }
+                exec 9<.install-lock
+                flock -n -x 9 || { echo 'Debian viewer is busy. Retry after startup.' >&2; exit 1; }
+                sha256sum airgetlam | cut -d ' ' -f 1
+                """);
+            return (ViewerUpdates.OfflineMatches(metadata, installed), true);
+        }
+    }
+
+    private async Task InstallPackagedParser(string file, string digest, string revision, bool offline)
     {
         const string swap = """
             cd /opt/airgetlam
@@ -446,6 +476,12 @@ public partial class MainWindow
             var result = await manager.ControlAsync(WslAirgetlam.Id, action);
             if (result.Error != null || result.State != (action == "stop" ? "stopped" : "running"))
                 throw new IOException(result.Error ?? $"Could not {action} Debian viewer.");
+        }
+        if (offline)
+        {
+            // The exclusive install lock also rejects a viewer started during download.
+            await Debian(swap.Replace("\r",""), file, digest);
+            return;
         }
         var address = WslAirgetlam.Viewer.TrimEnd('/');
         using var before = JsonDocument.Parse(await WslAirgetlam.ReadViewerAsync("api/v2/connection"));
@@ -528,12 +564,13 @@ public partial class MainWindow
                     {
                         if (target.Key == "remote")
                             throw new IOException("Run the installer on the separate computer. Remote installation is unavailable.");
-                        if (await ViewerUpdates.Matches(target.Address, revision)) continue;
+                        var check = await CheckParser(target, revision, parserMetadata);
+                        if (check.Matches) continue;
                         if (target.Key == "wsl" && await Debian("if test -f /opt/airgetlam/.nuadha-release; then echo packaged; fi") == "packaged")
                         {
                             var asset = await Save("Airgetlam-Releases", parserMetadata, "airgetlam");
                             ViewerUpdatesButton.Content = "Installing in Debian...";
-                            await InstallPackagedParser(asset.File, asset.Digest, revision);
+                            await InstallPackagedParser(asset.File, asset.Digest, revision, check.Offline);
                             LogUpdates(target.Name + " - Updated and verified.", true);
                         }
                         else
@@ -730,7 +767,8 @@ public partial class MainWindow
                     {
                         try
                         {
-                            bool matches = await ViewerUpdates.Matches(t.Address,release.Revision);
+                            var (matches, offline) = await CheckParser(t, release.Revision, parserMetadata);
+                            if (offline) notes.Add("WSL 2 - Viewer stopped. Checked the installed Linux file directly.");
                             releaseDiffers |= !matches;
                             if (!matches) parserTargets.Add(t);
                             if (!matches) alerts.Add("Airgetlam " + release.Tag);
