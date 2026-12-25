@@ -151,7 +151,7 @@ public partial class MainWindow : Window
 
     private sealed record CachedIcon(DateTime Modified, long Length, ImageSource? Image, string? Error);
     private sealed record Row(string Id, string Name, string State, string Executable, string? Error,
-        ImageSource? Icon, string? IconError, bool Busy, bool IsAdd = false)
+        ImageSource? Icon, string? IconError, bool Busy, bool IsAdd = false, bool IsInstall = false)
     {
         public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
         public string StatusLabel => State switch { "running" => "Running", "stopped" => "Stopped", _ => "Status unavailable" };
@@ -603,7 +603,10 @@ public partial class MainWindow : Window
             string path = entries.TryGetValue(s.Id, out var entry) ? entry.Executable : "";
             var icon = GetIcon(path);
             return new Row(s.Id, s.Name, s.State, path, s.Error, icon.Image, icon.Error, busy);
-        }).Append(new Row("", "Add application", "", "", null, null, null, busy, true)).ToArray();
+        }).Concat(CompanionRelease.Manifest
+            .Where(item => !entries.Values.Any(app => CompanionRelease.Repository(app) == item.Repository))
+            .Select(item => new Row("", item.Name, "", "", null, null, null, busy, true, true)))
+          .Append(new Row("", "Add application", "", "", null, null, null, busy, true)).ToArray();
         if (Apps.ItemsSource is not Row[] previous || !previous.SequenceEqual(rows))
             Apps.ItemsSource = rows;
     }
@@ -632,15 +635,20 @@ public partial class MainWindow : Window
 
     internal void RestoreFromTray() => tray.Restore();
 
-    private void AddClicked(object sender, RoutedEventArgs e)
+    private async void AddClicked(object sender, RoutedEventArgs e)
     {
         if (busy || updatingViewers) return;
+        if (sender is Button { DataContext: Row { IsInstall: true } card })
+        {
+            await InstallNewCompanion(card.Name);
+            return;
+        }
         var menu = new ContextMenu { PlacementTarget = (Button)sender };
         var existing = new MenuItem { Header = "Add existing application..." };
         existing.Click += (_, _) => AddExisting();
         menu.Items.Add(existing);
         menu.Items.Add(new Separator());
-        foreach (string name in new[] { "Looted", "MabiStonks", "TuanTimer", "MidirTL", "MabiCharacterSimulator" })
+        foreach (string name in CompanionRelease.Manifest.Select(item => item.Name))
         {
             var item = new MenuItem { Header = "Install " + name + "...",
                 IsEnabled = !manager.Entries().Any(a => string.Equals(Path.GetFileName(a.Executable), name + ".exe", StringComparison.OrdinalIgnoreCase)) };

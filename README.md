@@ -6,7 +6,7 @@ Nuadha launches your Mabinogi companion apps and connects them to Airgetlam, the
 
 1. Download the [Windows release](https://github.com/Root50199/Nuadha/releases/latest), run **Nuadha-Setup-win-x64.exe** and choose your installation folder. Setup downloads missing .NET 11 Desktop and ASP.NET Core runtimes from Microsoft. Approve the Windows prompts if asked. Future updates keep your preferences and reopen Nuadha automatically.
 2. Follow the setup wizard. **Local WSL 2** is the easiest option for one PC.
-3. Choose **Add application** to install a published companion or add an existing executable. New installs default to `Companions\<app name>` inside your Nuadha folder. You can choose another folder before installing.
+3. Click a dimmed companion card to install it. Use **Add application** to register an existing executable. New installs default to `Companions\<app name>` inside your Nuadha folder. You can choose another folder before installing.
 
 Minimize Nuadha to keep it running in the tray. Use **Source** to switch connections. Switching restarts running companions.
 

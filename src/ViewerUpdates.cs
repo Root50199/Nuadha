@@ -331,11 +331,18 @@ internal sealed record CompanionRelease(AppEntry Entry, Version Version, long As
     internal static string DefaultFolder(string name) =>
         Path.Combine(AppContext.BaseDirectory, "Companions", name);
 
-    internal static string? Repository(AppEntry app) => Path.GetFileName(app.Executable).ToLowerInvariant() switch
+
+    internal sealed record Companion(string Name, string Repository);
+    internal static IReadOnlyList<Companion> Manifest { get; } = LoadManifest();
+
+    private static Companion[] LoadManifest()
     {
-        "midirtl.exe" => "MidirTL", "tuantimer.exe" => "TuanTimer", "looted.exe" => "Looted", "mabistonks.exe" => "MabiStonks",
-        "mabicharactersimulator.exe" => "MabinogiCharacterSimulator", "mabipartybuildercompanion.exe" => "Mabi-Content-Party-Builder", _ => null
-    };
+        using var stream = typeof(CompanionRelease).Assembly.GetManifestResourceStream("Nuadha.Companions")!;
+        return JsonSerializer.Deserialize<Companion[]>(stream)!;
+    }
+
+    internal static string? Repository(AppEntry app) => Manifest.FirstOrDefault(item =>
+        string.Equals(item.Name + ".exe", Path.GetFileName(app.Executable), StringComparison.OrdinalIgnoreCase))?.Repository;
 
     internal static Version ParseVersion(string raw)
     {

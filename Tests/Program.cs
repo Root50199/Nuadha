@@ -78,6 +78,26 @@ using (var viewerProbe = new TcpListener(IPAddress.Loopback, 0))
     }
     if (await read != "ok") throw new Exception("Viewer reconnect failed");
 }
+var publicApp = new AppEntry("test", "Looted", "LOOTED.exe", "");
+if (CompanionRelease.Repository(publicApp) != "Looted" ||
+    CompanionRelease.Repository(publicApp with { Executable = "custom.exe" }) != null)
+    throw new Exception("Incorrect public companion lookup");
+if (Environment.GetEnvironmentVariable("NUADHA_TEST_LOOTED") == "1")
+{
+    var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+    var path = Path.Combine(folder, "Looted.exe");
+    try
+    {
+        var release = await CompanionRelease.Find(publicApp with { Executable = path }, newInstall: true)
+            ?? throw new Exception("Missing Looted release");
+        Directory.CreateDirectory(folder);
+        await CompanionRelease.DownloadVerified(CompanionRelease.Repository(publicApp)!, release.Asset, release.Digest, path);
+        if (await CompanionRelease.Find(release.Entry) != null) throw new Exception("Version mismatch");
+        if (!File.Exists(path)) throw new Exception("Missing installed file");
+        Console.WriteLine($"Verified Looted {release.Version}");
+    }
+    finally { File.Delete(path); if (Directory.Exists(folder)) Directory.Delete(folder); }
+}
 if (CompanionRelease.DefaultFolder("Looted") != System.IO.Path.Combine(AppContext.BaseDirectory, "Companions", "Looted"))
     throw new Exception("Incorrect companion install directory");
 if (Environment.GetEnvironmentVariable("NUADHA_TEST_GAMEPLAY")=="1") return;
@@ -124,7 +144,6 @@ if (installer.CanUpdate || installer.Bootstrap(true) != "--install --no-distribu
 
 if (new Settings().AutoUpdateApps ||
     CompanionRelease.ParseVersion("v1.2.3+build") != new Version(1,2,3,0) ||
-    CompanionRelease.Repository(new AppEntry("test", "Tuan", "TuanTimer.exe", "")) != "TuanTimer" ||
     CompanionRelease.Repository(new AppEntry("test", "Custom", "custom.exe", "")) != null)
     throw new Exception("Unexpected update defaults, version or repository mapping.");
 

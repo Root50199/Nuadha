@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.0.12</Version>
+    <Version>1.0.13</Version>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
@@ -15,6 +15,7 @@
     <AssemblyMetadata Include="ReportsDsn" Value="$(ReportsDsn)" />
     <Page Remove="src/App.xaml" />
     <ApplicationDefinition Include="src/App.xaml" />
+    <EmbeddedResource Include="companions.json" LogicalName="Nuadha.Companions" />
     <Resource Include="NuadhaPortrait.png" />
     <Resource Include="HyperVGuide\*.png" />
     <None Update="scripts/Update-GameDump.ps1;scripts/Update-GameData.ps1" TargetPath="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />

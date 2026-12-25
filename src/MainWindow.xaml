@@ -90,10 +90,11 @@
               <Grid>
               <Button x:Name="AddTile" Click="AddClicked" Visibility="Collapsed" Width="296" Height="166"
                       Margin="0,0,14,14" Style="{StaticResource ActionButton}" Background="#BD1B2536"
-                      AutomationProperties.Name="Add application" IsEnabled="{Binding CanRemove}">
+                      AutomationProperties.Name="{Binding Name}" IsEnabled="{Binding CanRemove}">
                 <StackPanel>
-                  <TextBlock Text="+" HorizontalAlignment="Center" FontSize="34" Foreground="#99B4F7"/>
-                  <TextBlock Text="Add application" FontSize="16" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="PlusSign" Text="+" HorizontalAlignment="Center" FontSize="34" Foreground="#99B4F7"/>
+                  <TextBlock Text="{Binding Name}" HorizontalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="InstallHint" Visibility="Collapsed" Text="Not installed  ·  Install" Margin="0,8,0,0" HorizontalAlignment="Center" Foreground="#BDD3FF"/>
                 </StackPanel>
               </Button>
               <Border x:Name="AppTile" Width="296" Margin="0,0,14,14" CornerRadius="10"
@@ -164,6 +165,11 @@
               </Border>
               </Grid>
               <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsInstall}" Value="True">
+                  <Setter TargetName="AddTile" Property="Opacity" Value="0.65"/>
+                  <Setter TargetName="PlusSign" Property="Visibility" Value="Collapsed"/>
+                  <Setter TargetName="InstallHint" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
                 <DataTrigger Binding="{Binding IsAdd}" Value="True">
                   <Setter TargetName="AddTile" Property="Visibility" Value="Visible"/>
                   <Setter TargetName="AppTile" Property="Visibility" Value="Collapsed"/>
