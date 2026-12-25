@@ -12,11 +12,11 @@ internal static class ViewerUpdates
     private static readonly HttpClient Local = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 65536 };
 
-    internal static bool SafeForUpdate(JsonElement state)
+    internal static bool SafeForUpdate(JsonElement state, bool idleRemoteAllowed = false)
     {
         if (!state.GetProperty("active").GetBoolean() || state.GetProperty("degraded").GetBoolean()
             || state.TryGetProperty("dungeon", out _) || state.TryGetProperty("glenn_basic_id", out _)
-            || state.GetProperty("region").GetUInt32() is 0 or 10005 or 10007
+            || state.GetProperty("region").GetUInt32() is 10005 or 10007
             || state.GetProperty("region_template").GetUInt32() is 926 or 4016 or 4022 or 4024 or 4062 or 4063 or 4064 or 4043 or 4044 or 4045 or 4046 or 4047 or 5033 or 5038)
             return false;
         foreach (string key in new[] { "region_path", "region_name", "region_map" })
@@ -27,6 +27,8 @@ internal static class ViewerUpdates
             state.GetProperty("server_time").GetDateTimeOffset() - combat.GetDateTimeOffset() < TimeSpan.FromSeconds(30))
             return false;
         var gauge = state.GetProperty("bachram");
+        if (state.GetProperty("region").GetUInt32() == 0 &&
+            (!idleRemoteAllowed || gauge.GetProperty("value").GetDouble() != 0)) return false;
         return gauge.GetProperty("value").ValueKind == JsonValueKind.Number &&
             (!gauge.TryGetProperty("rate", out var rate) || rate.GetDouble() <= 0);
     }
@@ -386,15 +388,24 @@ public partial class MainWindow
             foreach (var url in new[] { address, guest?.TrimEnd('/') }.OfType<string>().Distinct())
             {
                 using var roster = JsonDocument.Parse(await captureHttp.GetStringAsync(url + "/api/v2/clients"));
-                foreach (var client in roster.RootElement.GetProperty("clients").EnumerateArray())
+                var localIps = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                    .Select(a => a.Address.ToString()).ToHashSet();
+                bool Local(JsonElement c) => c.TryGetProperty("ip", out var ip) && localIps.Contains(ip.GetString() ?? "");
+                var clients = roster.RootElement.GetProperty("clients").EnumerateArray()
+                    .Where(c => c.GetProperty("active").GetBoolean()).OrderByDescending(Local);
+                bool localClear = false;
+                foreach (var client in clients)
                 {
-                    if (!client.GetProperty("active").GetBoolean()) continue;
+                    bool local = Local(client);
                     if (client.GetProperty("degraded").GetBoolean()) return false;
                     var id = client.GetProperty("id").GetString()!;
                     using var doc = JsonDocument.Parse(await captureHttp.GetStringAsync(url +
                         "/api/v2/state?topics=context,timers&client=" + Uri.EscapeDataString(id)));
                     if (doc.RootElement.GetProperty("client_id").GetString() != id ||
-                        !ViewerUpdates.SafeForUpdate(doc.RootElement)) return false;
+                        !ViewerUpdates.SafeForUpdate(doc.RootElement, localClear && !local)) return false;
+                    localClear |= local;
                 }
             }
             return manager.Selection == source && !busy;
@@ -408,7 +419,7 @@ public partial class MainWindow
         {
             if (await GameplayClear()) return true;
             ViewerUpdatesButton.Content = "Updates paused - waiting for clear game state";
-            ViewerUpdatesButton.ToolTip = "All active clients must be outside dungeons and out of combat. Check your Airgetlam source and connection if this persists.";
+            ViewerUpdatesButton.ToolTip = "Check for combat or dungeons on all clients. Local characters need a known location. Click to retry.";
             return false;
         }
         if (newerNuadha != null || releaseDiffers || available) { if (!await CanPrompt()) return; }

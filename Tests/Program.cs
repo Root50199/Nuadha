@@ -20,6 +20,14 @@ foreach (var (region, rate, dungeon, recent, allowUpdate) in new[] {
     if (ViewerUpdates.SafeForUpdate(System.Text.Json.JsonSerializer.SerializeToElement(snapshot)) != allowUpdate)
         throw new Exception("Unexpected gameplay update decision");
 }
+foreach (var (remote, value, rate, allowed) in new[] {
+    (true,0,0,true), (false,0,0,false), (true,0,1,false), (true,5,0,false) })
+{
+    var state = System.Text.Json.JsonSerializer.SerializeToElement(new {
+        active=true, degraded=false, region=0, region_template=0, bachram=new {value,rate} });
+    if (ViewerUpdates.SafeForUpdate(state, remote) != allowed)
+        throw new Exception("Unexpected missing region decision");
+}
 if (Environment.GetEnvironmentVariable("NUADHA_TEST_GAMEPLAY")=="1") return;
 
 if(Environment.GetEnvironmentVariable("NUADHA_TEST_PYTHON")=="1")
