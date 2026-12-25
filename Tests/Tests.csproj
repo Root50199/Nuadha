@@ -13,30 +13,30 @@
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <Compile Include="Program.cs" />
-    <Compile Include="..\WslCommands.cs" Link="WslCommands.cs" />
-    <Compile Include="..\ParserRelease.cs" Link="ParserRelease.cs" />
-    <Compile Include="..\ViewerUpdates.cs" Link="ViewerUpdates.cs" />
-    <Compile Include="..\CompanionRouting.cs" Link="CompanionRouting.cs" />
-    <Compile Include="..\WslAirgetlam.cs" Link="WslAirgetlam.cs" />
-    <Compile Include="..\AirgetlamDatabaseExport.cs" Link="AirgetlamDatabaseExport.cs" />
-    <Compile Include="..\AirgetlamSettings.cs" Link="AirgetlamSettings.cs" />
-    <Compile Include="..\AppManager.cs" Link="AppManager.cs" />
-    <Compile Include="..\AppDiagnostics.cs" Link="AppDiagnostics.cs" />
-    <Compile Include="..\ControlApi.cs" Link="ControlApi.cs" />
-    <Compile Include="..\SettingsStore.cs" Link="SettingsStore.cs" />
-    <Compile Include="..\CredentialExport.cs" Link="CredentialExport.cs" />
-    <Compile Include="..\TrayController.cs" Link="TrayController.cs" />
-    <Compile Include="..\SingleInstance.cs" Link="SingleInstance.cs" />
-    <Compile Include="..\MainWindow.xaml.cs" Link="MainWindow.xaml.cs" />
-    <Compile Include="..\InstallPreferences.cs" Link="InstallPreferences.cs" />
-    <Compile Include="..\GameDataSettings.cs" Link="GameDataSettings.cs" />
-    <Compile Include="..\SetupTools.cs" Link="SetupTools.cs" />
-    <Compile Include="..\HyperVSetup.cs" Link="HyperVSetup.cs" />
-    <Compile Include="..\HyperVMirror.cs" Link="HyperVMirror.cs" />
-    <Page Include="..\MainWindow.xaml" Link="MainWindow.xaml" />
+    <Compile Include="..\src\WslCommands.cs" Link="WslCommands.cs" />
+    <Compile Include="..\src\ParserRelease.cs" Link="ParserRelease.cs" />
+    <Compile Include="..\src\ViewerUpdates.cs" Link="ViewerUpdates.cs" />
+    <Compile Include="..\src\CompanionRouting.cs" Link="CompanionRouting.cs" />
+    <Compile Include="..\src\WslAirgetlam.cs" Link="WslAirgetlam.cs" />
+    <Compile Include="..\src\AirgetlamDatabaseExport.cs" Link="AirgetlamDatabaseExport.cs" />
+    <Compile Include="..\src\AirgetlamSettings.cs" Link="AirgetlamSettings.cs" />
+    <Compile Include="..\src\AppManager.cs" Link="AppManager.cs" />
+    <Compile Include="..\src\AppDiagnostics.cs" Link="AppDiagnostics.cs" />
+    <Compile Include="..\src\ControlApi.cs" Link="ControlApi.cs" />
+    <Compile Include="..\src\SettingsStore.cs" Link="SettingsStore.cs" />
+    <Compile Include="..\src\CredentialExport.cs" Link="CredentialExport.cs" />
+    <Compile Include="..\src\TrayController.cs" Link="TrayController.cs" />
+    <Compile Include="..\src\SingleInstance.cs" Link="SingleInstance.cs" />
+    <Compile Include="..\src\MainWindow.xaml.cs" Link="MainWindow.xaml.cs" />
+    <Compile Include="..\src\InstallPreferences.cs" Link="InstallPreferences.cs" />
+    <Compile Include="..\src\GameDataSettings.cs" Link="GameDataSettings.cs" />
+    <Compile Include="..\src\SetupTools.cs" Link="SetupTools.cs" />
+    <Compile Include="..\src\HyperVSetup.cs" Link="HyperVSetup.cs" />
+    <Compile Include="..\src\HyperVMirror.cs" Link="HyperVMirror.cs" />
+    <Page Include="..\src\MainWindow.xaml" Link="MainWindow.xaml" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../InstallWizard.cs" Link="InstallWizard.cs" />
-    <EmbeddedResource Include="../PacketFeed.py" LogicalName="Nuadha.PacketFeed.py" />
+    <Compile Include="../src/InstallWizard.cs" Link="InstallWizard.cs" />
+    <EmbeddedResource Include="../scripts/PacketFeed.py" LogicalName="Nuadha.PacketFeed.py" />
   </ItemGroup>
 </Project>

@@ -3,7 +3,7 @@ $root=Join-Path $env:TEMP ('NuadhaDelta-'+[guid]::NewGuid().ToString('N'))
 $pkg=Join-Path $root 'package'
 $dump=Join-Path $root 'dump'
 $exe=Join-Path $root 'fake.exe'
-$script=Join-Path (Split-Path $PSScriptRoot -Parent) 'Update-GameDump.ps1'
+$script=Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/Update-GameDump.ps1'
 [IO.Directory]::CreateDirectory($pkg) | Out-Null
 try {
     Add-Type -OutputAssembly $exe -OutputType ConsoleApplication -TypeDefinition @'
