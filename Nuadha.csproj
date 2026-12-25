@@ -28,4 +28,10 @@
   <ItemGroup>
     <PackageReference Include="Sentry" Version="7.1.0" ExcludeAssets="build;buildTransitive;analyzers" />
   </ItemGroup>
+  <Target Name="OmitLocalBuildDirectory" BeforeTargets="GenerateMSBuildEditorConfigFileCore">
+    <ItemGroup>
+      <CompilerVisibleProperty Remove="ProjectDir" />
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Analyzer.Filename)' == 'Sentry.Compiler.Extensions'" />
+    </ItemGroup>
+  </Target>
 </Project>
