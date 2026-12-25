@@ -448,19 +448,19 @@ public partial class MainWindow
                 throw new IOException(result.Error ?? $"Could not {action} Debian viewer.");
         }
         var address = WslAirgetlam.Viewer.TrimEnd('/');
-        using var before = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
+        using var before = JsonDocument.Parse(await WslAirgetlam.ReadViewerAsync("api/v2/connection"));
         bool capturing = before.RootElement.GetProperty("running").GetBoolean();
         async Task Resume()
         {
             await Control("start");
             if (!capturing) return;
-            using var state = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
+            using var state = JsonDocument.Parse(await WslAirgetlam.ReadViewerAsync("api/v2/connection"));
             if (!state.RootElement.GetProperty("running").GetBoolean())
             {
                 using var response = await captureHttp.PostAsync(address + "/api/v2/capture", null);
                 response.EnsureSuccessStatusCode();
             }
-            using var check = JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
+            using var check = JsonDocument.Parse(await WslAirgetlam.ReadViewerAsync("api/v2/connection"));
             if (!check.RootElement.GetProperty("running").GetBoolean()) throw new IOException("Capture did not resume.");
         }
         await Control("stop");

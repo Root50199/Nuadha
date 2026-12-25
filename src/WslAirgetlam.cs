@@ -41,6 +41,27 @@ internal static class WslAirgetlam
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         { BaseAddress = new Uri(Viewer), Timeout = TimeSpan.FromSeconds(5) };
 
+    internal static async Task<string> ReadViewerAsync(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, path);
+                request.Headers.ConnectionClose = true;
+                using var response = await Http.SendAsync(request);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                if (attempt >= 2 || ex is HttpRequestException { StatusCode: not null })
+                    throw new IOException($"Cannot read local Debian viewer at {Viewer}{path}. {ex.GetBaseException().Message} Check the WSL 2 source and retry.", ex);
+                await Task.Delay(250 * (attempt + 1));
+            }
+        }
+    }
+
     internal static async Task<AppStatus> StatusAsync()
     {
         try
@@ -54,7 +75,7 @@ internal static class WslAirgetlam
                { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused })
         { return new(Id, Entry.Name, "stopped", [], null); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
-        { return new(Id, Entry.Name, "unknown", [], e.Message); }
+        { return new(Id, Entry.Name, "unknown", [], e.GetBaseException().Message); }
     }
 
     // The script is fixed. Windows paths are positional arguments, never shell source.
@@ -239,7 +260,12 @@ internal static class WslAirgetlam
     internal static async Task<AppStatus> ControlAsync(string action, AirgetlamProfile profile, AppDiagnostics diagnostics)
     {
         var before = await StatusAsync();
-        if (before.State == "unknown") throw new InvalidOperationException(before.Error);
+        if (before.State == "unknown")
+        {
+            await Task.Delay(400);
+            before = await StatusAsync();
+            if (before.State == "unknown") throw new InvalidOperationException($"Cannot {action} Debian viewer. Check WSL 2 on port 18317. {before.Error}");
+        }
         if (action == "start" && before.State == "running") return before;
         string dump = "-";
         if (action != "stop")
@@ -251,7 +277,9 @@ internal static class WslAirgetlam
         if (action is "stop" or "restart")
         {
             await RunAsync("stop");
-            if (action == "stop") return await StatusAsync();
+            // Guest stop waits for the verified PID to exit. The WSL port
+            // forwarder can still accept and reset connections during teardown.
+            if (action == "stop") return new(Id, Entry.Name, "stopped", [], null);
         }
         var p = Process.Start(Command("launch", string.IsNullOrWhiteSpace(profile.Opcodes) ? "builtin" : "ops", dump))
             ?? throw new IOException("Could not launch the WSL viewer.");
@@ -266,7 +294,7 @@ internal static class WslAirgetlam
             {
                 async Task<bool> Capturing()
                 {
-                    using var connection = JsonDocument.Parse(await Http.GetStringAsync("api/v2/connection"));
+                    using var connection = JsonDocument.Parse(await ReadViewerAsync("api/v2/connection"));
                     return connection.RootElement.GetProperty("running").GetBoolean();
                 }
                 if (!await Capturing())

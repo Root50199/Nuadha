@@ -48,6 +48,25 @@ if (!ViewerUpdates.UpdateSucceeded("Deployed abc. Capture active, capture gap. L
     ViewerUpdates.UpdateSucceeded("Waiting for the VM to record packets. (unverified)") ||
     ViewerUpdates.UpdateSucceeded("guest handoff failed"))
     throw new Exception("Unexpected update dialog decision.");
+// Simulate a WSL forwarder resetting the first connection during restart.
+using (var viewerProbe = new TcpListener(IPAddress.Loopback, 0))
+{
+    viewerProbe.Start();
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+    var read = WslAirgetlam.ReadViewerAsync($"http://{viewerProbe.LocalEndpoint}/api/v2/connection");
+    for (int attempt = 0; attempt < 2; attempt++)
+    {
+        using var peer = await viewerProbe.AcceptTcpClientAsync(deadline.Token);
+        var stream = peer.GetStream();
+        using var reader = new StreamReader(stream);
+        if (await reader.ReadLineAsync(deadline.Token) != "GET /api/v2/connection HTTP/1.1")
+            throw new Exception("Expected viewer status read");
+        while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
+        if (attempt == 0) peer.LingerState = new LingerOption(true, 0);
+        else await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray());
+    }
+    if (await read != "ok") throw new Exception("Viewer reconnect failed");
+}
 if (Environment.GetEnvironmentVariable("NUADHA_TEST_GAMEPLAY")=="1") return;
 
 if(Environment.GetEnvironmentVariable("NUADHA_TEST_PYTHON")=="1")
