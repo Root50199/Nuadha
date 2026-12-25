@@ -9,6 +9,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (WslCommands.BashScript("cd /opt/airgetlam\r\ntest -x airgetlam\nexit\r\n") !=
+    "cd /opt/airgetlam\ntest -x airgetlam\nexit\n")
+    throw new Exception("Windows line endings leaked into Debian commands");
+
 var linuxHash = new string('a', 64);
 var linuxRelease = """{"assets":[{"name":"airgetlam.exe","digest":"sha256:other"},{"name":"airgetlam","digest":"sha256:HASH"}]}""".Replace("HASH", linuxHash);
 if (!ViewerUpdates.OfflineMatches(linuxRelease, linuxHash) || ViewerUpdates.OfflineMatches(linuxRelease, new string('b', 64)))

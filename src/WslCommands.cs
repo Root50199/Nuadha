@@ -4,6 +4,8 @@ namespace Nuadha;
 
 internal sealed class WslCommands(string help)
 {
+    internal static string BashScript(string script) => script.ReplaceLineEndings("\n");
+
     internal sealed class RestartRequired : Exception { }
 
     internal static bool RequiresRestart(int code,string output) =>

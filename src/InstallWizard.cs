@@ -51,7 +51,7 @@ public partial class MainWindow
         var start = new ProcessStartInfo(WslTool) { UseShellExecute=false, CreateNoWindow=true,
             RedirectStandardOutput=true, RedirectStandardError=true };
         foreach (var arg in new[]{"-d","Debian","-u","root","--exec","/bin/bash","-c",
-            "set -eu; [[ $(uname -r) == *microsoft-standard-WSL2* && $(uname -m) == x86_64 ]] || { echo 'Requires Debian x64 on WSL 2' >&2; exit 1; }; "+args[0],"setup"}.Concat(args.Skip(1)))
+            "set -eu; [[ $(uname -r) == *microsoft-standard-WSL2* && $(uname -m) == x86_64 ]] || { echo 'Requires Debian x64 on WSL 2' >&2; exit 1; }; "+WslCommands.BashScript(args[0]),"setup"}.Concat(args.Skip(1)))
             start.ArgumentList.Add(arg);
         using var proc = Process.Start(start)!;
         var output = proc.StandardOutput.ReadToEndAsync();
