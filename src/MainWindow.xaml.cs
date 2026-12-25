@@ -168,7 +168,7 @@ public partial class MainWindow : Window
         this.settings = settings;
         this.api = api;
         InitializeComponent();
-        NuadhaVersion.Text = $"Nuadha ver. {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
+        NuadhaVersion.Text = $"ver. {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
         ApplyChrome(this, CaptionButtons);
         SourceInitialized += (_, _) => RestorePlacement();
         Closing += (_, _) => SavePlacement();

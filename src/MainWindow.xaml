@@ -60,7 +60,7 @@
     <Viewbox x:Name="InsideArm" HorizontalAlignment="Left" VerticalAlignment="Bottom"
              Stretch="Fill" IsHitTestVisible="False"/>
     <TextBlock x:Name="NuadhaVersion" HorizontalAlignment="Left" VerticalAlignment="Top"
-               FontSize="11" Margin="8,4,0,0" Foreground="#BCC9DF" IsHitTestVisible="False"/>
+               FontSize="10" Margin="8,4,0,0" Foreground="#BCC9DF" Opacity="0.7" IsHitTestVisible="False"/>
     <Grid x:Name="ControlsPanel" Margin="24">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
