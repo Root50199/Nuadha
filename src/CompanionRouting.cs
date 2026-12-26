@@ -190,12 +190,12 @@ public partial class MainWindow
                 try
                 {
                     Refresh();
-                    Status.Text = "Checking the selected source and restarting companions…";
+                    FooterMessage = "Checking the selected source and restarting companions…";
                     var change = await manager.SelectSourceAsync(key, detected);
-                    Status.Text = change.Errors.Length == 0 ? $"Source saved. Restarted {change.Restarted.Length} companions."
+                    FooterMessage = change.Errors.Length == 0 ? $"Source saved. Restarted {change.Restarted.Length} companions."
                         : "Source saved. Check these companions: " + string.Join(" / ", change.Errors);
                 }
-                catch (Exception ex) { Status.Text = $"Switch failed. Current source: {manager.Selection.Address ?? "App defaults"}. {ex.Message}"; }
+                catch (Exception ex) { FooterMessage = $"Switch failed. Current source: {manager.Selection.Address ?? "App defaults"}. {ex.Message}"; }
                 finally { busy = false; Refresh(); }
             };
             bool configured = settings.CompanionSource == key || key switch

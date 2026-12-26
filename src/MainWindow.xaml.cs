@@ -215,7 +215,13 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => PositionPortrait();
         tray = new TrayController(this);
 
-        timer.Tick += (_, _) => { Refresh(); RefreshCapture(); };
+        timer.Tick += (_, _) =>
+        {
+            if (!busy && Status.Text.Length > 0 && Environment.TickCount64 >= footerExpires)
+                Status.Text = "";
+            Refresh();
+            RefreshCapture();
+        };
         RefreshCapture();
         timer.Start();
         Refresh();
@@ -400,7 +406,7 @@ public partial class MainWindow : Window
         var ids = DeviceRows.Children.Cast<DockPanel>().Select(row => ((ComboBox)row.Children[row.Children.Count-1]).SelectedValue as string).ToArray();
         var modes = DeviceRows.Children.Cast<DockPanel>().Select(row => row.Children.OfType<ComboBox>().First().SelectedIndex).ToArray();
         if (ids.Any(string.IsNullOrEmpty) || ids.Distinct().Count() != ids.Length || modes.Any(i => i < 0))
-        { Status.Text = "Choose distinct adapters and a connection type."; return; }
+        { FooterMessage = "Choose distinct adapters and a connection type."; return; }
         var body = new { device = ids[0], monitor_device = ids.ElementAtOrDefault(1) ?? "", extra_devices = ids.Skip(2).ToArray(),
             mode = Modes[modes[0]], client_ip = ClientBox.Text.Trim(), ports = PortsBox.Text.Trim() };
         if (controllingCapture) return;
@@ -419,7 +425,7 @@ public partial class MainWindow : Window
             var secondary = modes.Skip(1).Select(i => Modes[i]).ToArray();
             var supportsModes = selected.TryGetProperty("secondary_modes", out _);
             if (!supportsModes && secondary.Any(m => m != "direct"))
-            { Status.Text = "Update Airgetlam to choose a different connection type on additional adapters."; return; }
+            { FooterMessage = "Update Airgetlam to choose a different connection type on additional adapters."; return; }
             if (secondary.Select((m,i) => m == AdapterMode(selected,i+1)).All(same => same) &&
                 selected.GetProperty("device").GetString() == body.device &&
                 selected.GetProperty("monitor_device").GetString() == body.monitor_device &&
@@ -429,7 +435,7 @@ public partial class MainWindow : Window
                 extras.SequenceEqual(body.extra_devices) &&
                 root.GetProperty("next").GetRawText() == selected.GetRawText())
             {
-                Status.Text = "No connection changes.";
+                FooterMessage = "No connection changes.";
                 return;
             }
             if (running && MessageBox.Show(this, $"Apply changes and restart capture on {address}? Packets may be missed briefly.",
@@ -443,7 +449,7 @@ public partial class MainWindow : Window
             using var response = await captureHttp.SendAsync(request);
             response.EnsureSuccessStatusCode();
             editorVersion = null;
-            Status.Text = "Connection settings saved.";
+            FooterMessage = "Connection settings saved.";
             if (!running) return;
             failure = "Settings saved. Could not confirm capture stopped. ";
             using var stop = await captureHttp.DeleteAsync(address + "/api/v2/capture");
@@ -458,9 +464,9 @@ public partial class MainWindow : Window
             }
             using var start = await captureHttp.PostAsync(address + "/api/v2/capture", null);
             start.EnsureSuccessStatusCode();
-            Status.Text = "Capture restart requested.";
+            FooterMessage = "Capture restart requested.";
         }
-        catch (Exception ex) { Status.Text = failure + ex.Message; }
+        catch (Exception ex) { FooterMessage = failure + ex.Message; }
         finally { controllingCapture = false; button.IsEnabled = true; RefreshCapture(); }
     }
 
@@ -520,9 +526,9 @@ public partial class MainWindow : Window
             Names.ItemsSource = choices.OrderByDescending(c => c.Name.Equals(query,StringComparison.OrdinalIgnoreCase))
                 .ThenBy(c => c.Name,StringComparer.OrdinalIgnoreCase).ToArray();
             Results.IsOpen = choices.Count > 0;
-            Status.Text = choices.Count == 0 ? "No matching characters." : "";
+            FooterMessage = choices.Count == 0 ? "No matching characters." : "";
         }
-        catch (Exception ex) { if (ticket == searchVersion) Status.Text = "Character search failed. " + ex.Message; }
+        catch (Exception ex) { if (ticket == searchVersion) FooterMessage = "Character search failed. " + ex.Message; }
     }
     private void SearchKey(object sender, System.Windows.Input.KeyEventArgs e)
     {
@@ -552,7 +558,7 @@ public partial class MainWindow : Window
         var value = Speech.Text.Trim();
         if (speaker is not Speaker target || target.Sound == value || speechAddress is not string address ||
             address != manager.Selection.Address) return;
-        if (!Plain(value)) { Status.Text = "Use plain text for phonetics."; return; }
+        if (!Plain(value)) { FooterMessage = "Use plain text for phonetics."; return; }
         await speechWrites.WaitAsync();
         try
         {
@@ -561,9 +567,9 @@ public partial class MainWindow : Window
             using var response = await captureHttp.PutAsync(address + "/api/v2/players/" + target.Id + "/phonetics",body);
             response.EnsureSuccessStatusCode();
             if (speaker?.Id == target.Id && speechAddress == address) speaker = target with { Sound = value };
-            Status.Text = $"Saved pronunciation for {target.Name}.";
+            FooterMessage = $"Saved pronunciation for {target.Name}.";
         }
-        catch (Exception ex) { Status.Text = $"Could not save pronunciation for {target.Name}. " + ex.Message; }
+        catch (Exception ex) { FooterMessage = $"Could not save pronunciation for {target.Name}. " + ex.Message; }
         finally { speechWrites.Release(); }
     }
     private void SpeakName(object sender, RoutedEventArgs e)
@@ -571,13 +577,13 @@ public partial class MainWindow : Window
         if (speaker == null) return;
         var text = Speech.Text.Trim();
         if (text.Length == 0) text = speaker.Name;
-        if (!Plain(text)) { Status.Text = "Use plain text for phonetics."; return; }
+        if (!Plain(text)) { FooterMessage = "Use plain text for phonetics."; return; }
         try
         {
             voice ??= Activator.CreateInstance(Type.GetTypeFromProgID("SAPI.SpVoice",true)!)!;
             ((dynamic)voice).Speak(text, 1 | 2 | 16); // asynchronous, replace pending preview, plain text
         }
-        catch (Exception ex) { Status.Text = "Windows voice preview failed. " + ex.Message; }
+        catch (Exception ex) { FooterMessage = "Windows voice preview failed. " + ex.Message; }
     }
 
     private void OpenPacketReader(object sender, RoutedEventArgs e) => ShowInstallWizard(this,"wsl-feed");
@@ -602,7 +608,7 @@ public partial class MainWindow : Window
                 CaptureStart.IsEnabled = false;
                 CaptureState.Text = "Starting WSL viewer...";
                 var viewerStatus = await manager.ControlAsync(WslAirgetlam.Id, "start");
-                Status.Text = viewerStatus.Error ?? "WSL viewer started.";
+                FooterMessage = viewerStatus.Error ?? "WSL viewer started.";
                 return;
             }
             if (checkedAddress != address) throw new InvalidOperationException("Waiting for the selected viewer.");
@@ -613,10 +619,20 @@ public partial class MainWindow : Window
             using var result = await captureHttp.SendAsync(request);
             if(result.StatusCode==System.Net.HttpStatusCode.Conflict)throw new InvalidOperationException(await result.Content.ReadAsStringAsync());
             result.EnsureSuccessStatusCode();
-            Status.Text = $"Airgetlam {action} requested.";
+            FooterMessage = $"Airgetlam {action} requested.";
         }
-        catch (Exception ex) { Status.Text = ex.Message; }
+        catch (Exception ex) { FooterMessage = ex.Message; }
         finally { controllingCapture = false; RefreshCapture(); }
+    }
+
+    private long footerExpires;
+    private string FooterMessage
+    {
+        set
+        {
+            Status.Text = value;
+            footerExpires = Environment.TickCount64 + 10000;
+        }
     }
 
     private int refreshVersion;
@@ -720,14 +736,14 @@ public partial class MainWindow : Window
         try
         {
             Refresh();
-            Status.Text = "Installing " + name + "...";
+            FooterMessage = "Installing " + name + "...";
             var path = Path.Combine(location.Text, name + ".exe");
             if (File.Exists(path)) throw new IOException("This file already exists. Use Add existing application or choose another folder.");
             ViewerUpdates.ClearCache();
             var release = await CompanionRelease.Find(new AppEntry("", name, path, ""), newInstall: true)
                 ?? throw new IOException("No public release is available for " + name + ". You can still add an existing executable.");
             await release.InstallNew(manager);
-            Status.Text = name + " installed.";
+            FooterMessage = name + " installed.";
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Cannot install " + name, MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally { busy = false; Refresh(); }
@@ -753,15 +769,15 @@ public partial class MainWindow : Window
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             { MessageBox.Show(editor, ex.Message, "Cannot add application", MessageBoxButton.OK, MessageBoxImage.Error); }
         };
-        if (editor.ShowDialog() == true) { Status.Text = "Application added."; Refresh(); }
+        if (editor.ShowDialog() == true) { FooterMessage = "Application added."; Refresh(); }
     }
 
     private void RemoveClicked(object sender, RoutedEventArgs e)
     {
         if (busy || (sender as Button)?.DataContext is not Row row) return;
-        try { manager.Remove(row.Id); Status.Text = "Application removed from Nuadha; it was not closed."; Refresh(); }
+        try { manager.Remove(row.Id); FooterMessage = "Application removed from Nuadha; it was not closed."; Refresh(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { Status.Text = ex.Message; }
+        { FooterMessage = ex.Message; }
     }
 
     private async Task Control(object sender, string action)
@@ -771,11 +787,12 @@ public partial class MainWindow : Window
         Refresh();
         try
         {
+            FooterMessage = "";
             var result = await manager.ControlAsync(row.Id, action);
-            Status.Text = $"{result.Name}: {result.State}" + (result.Error is null ? "" : " - " + result.Error);
+            FooterMessage = result.Error is null ? "" : $"{result.Name}: {result.Error}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
-        { Status.Text = ex.Message; }
+        { FooterMessage = ex.Message; }
         finally { busy = false; Refresh(); }
     }
 
@@ -794,14 +811,14 @@ public partial class MainWindow : Window
             if (row.Id == WslAirgetlam.Id)
             {
                 await manager.BringToFrontAsync(row.Id);
-                Status.Text = "Opened the local Airgetlam viewer.";
+                FooterMessage = "Opened the local Airgetlam viewer.";
                 return;
             }
-            Status.Text = await manager.BringToFrontAsync(row.Id) ? $"{row.Name}: window is in front." :
+            FooterMessage = await manager.BringToFrontAsync(row.Id) ? $"{row.Name}: window is in front." :
                 $"{row.Name}: window restored. Windows declined keyboard focus.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
-        { Status.Text = ex.Message; }
+        { FooterMessage = ex.Message; }
         finally { busy = false; Refresh(); }
     }
     private async void StopClicked(object sender, RoutedEventArgs e) => await Control(sender, "stop");
