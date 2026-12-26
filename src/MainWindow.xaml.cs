@@ -153,6 +153,42 @@ public partial class MainWindow : Window
     private sealed record Row(string Id, string Name, string State, string Executable, string? Error,
         ImageSource? Icon, string? IconError, bool Busy, bool IsAdd = false, bool IsInstall = false, string? Description = null, string? CatalogIcon = null)
     {
+        public string VersionLabel { get; } = ReadVersion(Executable);
+        private static readonly Dictionary<string, (DateTime Stamp, string Label)> Versions = new(StringComparer.OrdinalIgnoreCase);
+        private static string ReadVersion(string exe)
+        {
+            if (string.IsNullOrWhiteSpace(exe)) return "";
+            try
+            {
+                var folder = Path.GetDirectoryName(exe) ?? "";
+                var file = Path.GetFileName(exe) switch
+                {
+                    "MabiCharacterSimulator.exe" => Path.Combine(folder, "resources", "app", "package.json"),
+                    "MabiPartyBuilderCompanion.exe" => Path.Combine(folder, "_internal", "assets", "version.txt"),
+                    _ => exe
+                };
+                var info = new FileInfo(file);
+                if (!info.Exists) return "";
+                lock (Versions)
+                {
+                    if (Versions.TryGetValue(file, out var entry) && entry.Stamp == info.LastWriteTimeUtc) return entry.Label;
+                    string? raw;
+                    if (file == exe) raw = System.Diagnostics.FileVersionInfo.GetVersionInfo(file).FileVersion;
+                    else if (info.Length > 65536) return "";
+                    else if (file.EndsWith(".json"))
+                    {
+                        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+                        raw = doc.RootElement.GetProperty("version").GetString();
+                    }
+                    else raw = File.ReadAllText(file).Trim();
+                    var label = Version.TryParse(raw, out var version)
+                        ? "ver. " + (version.Revision == 0 ? version.ToString(3) : version.ToString()) : "";
+                    Versions[file] = (info.LastWriteTimeUtc, label);
+                    return label;
+                }
+            }
+            catch (Exception) { return ""; }
+        }
         public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
         public string StatusLabel => State switch { "running" => "Running", "stopped" => "Stopped", _ => "Status unavailable" };
         public bool HasIcon => Icon is not null;

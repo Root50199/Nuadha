@@ -145,6 +145,7 @@
                         </Ellipse>
                         <TextBlock Text="{Binding StatusLabel}" Foreground="#B6C5D8" FontSize="12"
                                    ToolTip="{Binding Error}"/>
+                        <TextBlock Text="{Binding VersionLabel}" FontSize="10" Foreground="#BCC9DF" Opacity="0.7" Margin="10,0,0,0" VerticalAlignment="Center"/>
                       </StackPanel>
                     </StackPanel>
                   </Grid>
