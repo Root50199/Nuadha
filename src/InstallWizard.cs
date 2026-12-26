@@ -319,9 +319,11 @@ public partial class MainWindow
         }
         void CopyText(string value){try{Clipboard.SetText(value);}catch(Exception e){MessageBox.Show(win,e.Message);}}
         void Reset(){page.Children.Clear();scroll.ScrollToTop();}
+        // Opening the reader for maintenance must not enroll a configured PC in setup.
+        bool readerOnly = adminRoute == "wsl-feed" && settings.PendingSetup == null;
         void Remember(string? route)
         {
-            if(settings.PendingSetup == route) return;
+            if(readerOnly || settings.PendingSetup == route) return;
             var previous=settings.PendingSetup;
             try { settings.PendingSetup=route; SettingsStore.Save(settings); }
             catch { settings.PendingSetup=previous; throw; }
@@ -446,7 +448,16 @@ public partial class MainWindow
                 try{var choice=Choice();await CompanionRouting.VerifyAsync(choice);Process.Start(new ProcessStartInfo(choice.Address!){UseShellExecute=true});}
                 catch(Exception e){MessageBox.Show(win,e.Message);}
             });
-            Btn("Close wizard",win.Close);
+            Btn("Close wizard",()=>{
+                if(working)return;
+                try { Remember(null); }
+                catch(Exception ex) {
+                    MessageBox.Show(win,"Could not save setup completion. " + ex.Message,
+                        "Installation wizard",MessageBoxButton.OK,MessageBoxImage.Warning);
+                    return;
+                }
+                win.Close();
+            });
         }
         void Local(int step,string nextTitle)
         {
