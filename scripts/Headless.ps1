@@ -28,7 +28,7 @@ if($vm){
  $ssh=Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'
  if(!(Test-Path $ssh)){throw 'Install OpenSSH Client in Windows Optional features and retry.'}
  if((Get-FileHash $Image -Algorithm SHA512).Hash -ne 'c7cb2190d19945ccc8f2d7ac4714298ac30cc34ed09e73b3aa3b8caa51ea96079c05c4ef52aa183855d93cc186bfc28905c0ed2354d895d805ca542bc15fc904'){throw 'Debian image verification failed.'}
- if($Digest -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash $Database).Hash -ne $Digest -or (Get-FileHash $Parser).Hash -ne 'f2ffa3552605faab35b0cb04d1c6652e83198f39f0dde0b3bf90558abc2c359e'){throw 'Airgetlam or database verification failed.'}
+ if($Digest -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash $Database).Hash -ne $Digest -or (Get-FileHash $Parser).Hash -ne '38f6f96292b3dad822cdb1a11e5328bc2a0b78c1231ffe2b65f1fb199cb597f1'){throw 'Airgetlam or database verification failed.'}
  $null=New-Item $base -ItemType Directory
  $raw=Join-Path $base 'Import.vhd'
  # Append a fixed VHD footer to a private copy. Hyper-V converts it to sparse VHDX.
