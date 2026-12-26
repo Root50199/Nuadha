@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -8,6 +8,20 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
+
+if (args is ["--process-check"])
+{
+    using var current = Process.GetCurrentProcess();
+    if (!AppManager.MatchesExecutable(current, Environment.ProcessPath!) ||
+        AppManager.MatchesExecutable(current, typeof(AppManager).Assembly.Location))
+        throw new Exception("Executable matching failed");
+    var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    using var ended = Process.Start(new ProcessStartInfo(cmd, "/d /c exit 0") { CreateNoWindow = true, UseShellExecute = false })!;
+    ended.WaitForExit();
+    if (AppManager.MatchesExecutable(ended, cmd)) throw new Exception("Matched exited process");
+    Console.WriteLine("Process checks passed");
+    return;
+}
 
 if (WslCommands.BashScript("cd /opt/airgetlam\r\ntest -x airgetlam\nexit\r\n") !=
     "cd /opt/airgetlam\ntest -x airgetlam\nexit\n")

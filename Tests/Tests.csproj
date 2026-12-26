@@ -22,6 +22,7 @@
     <Compile Include="..\src\WslAirgetlam.cs" Link="WslAirgetlam.cs" />
     <Compile Include="..\src\AirgetlamDatabaseExport.cs" Link="AirgetlamDatabaseExport.cs" />
     <Compile Include="..\src\AirgetlamSettings.cs" Link="AirgetlamSettings.cs" />
+    <Compile Include="../src/RemoteHistory.cs" Link="RemoteHistory.cs" />
     <Compile Include="..\src\AppManager.cs" Link="AppManager.cs" />
     <Compile Include="..\src\AppDiagnostics.cs" Link="AppDiagnostics.cs" />
     <Compile Include="..\src\ControlApi.cs" Link="ControlApi.cs" />

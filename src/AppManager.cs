@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -134,7 +134,9 @@ internal sealed partial class AppManager(Settings settings, string? diagnosticsD
             {
                 await ControlLockedAsync(entry.Id, "start");
                 await Task.Delay(1800);
-                if (Status(entry).State != "running") throw new IOException("Updated app did not stay open.");
+                var check = Status(entry);
+                if (check.Error != null) throw new IOException("Could not verify the updated app. " + check.Error);
+                if (check.State != "running") throw new IOException("Updated app did not stay open.");
             }
             catch
             {
@@ -286,14 +288,17 @@ internal sealed partial class AppManager(Settings settings, string? diagnosticsD
         {
             try
             {
-                if (SameFile(ProcessImagePath(process), entry.Executable))
+                if (MatchesExecutable(process, entry.Executable))
                 {
                     found.Add(process);
                     continue;
                 }
             }
             catch (InvalidOperationException) { }
-            catch (Win32Exception ex) { error = "Cannot inspect a process with the same executable name: " + ex.Message; }
+            catch (Win32Exception ex)
+            {
+                error = $"Cannot verify {entry.Name} (PID {process.Id}, Windows error {ex.NativeErrorCode}). Close that copy or run both apps with the same permissions. {ex.Message}";
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { error = "Cannot compare a process's executable path: " + ex.Message; }
             finally { if (!found.Contains(process)) process.Dispose(); }
@@ -309,7 +314,23 @@ internal sealed partial class AppManager(Settings settings, string? diagnosticsD
                 return ([browser], null);
             }
         }
-        return (found, error);
+        return (found, found.Count > 0 ? null : error);
+    }
+
+    internal static bool MatchesExecutable(Process process, string executable)
+    {
+        string path;
+        try { path = ProcessImagePath(process); }
+        catch (Win32Exception ex)
+        {
+            // Windows may still enumerate a process during teardown.
+            if (process.HasExited) return false;
+            if (ex.NativeErrorCode != 31) throw;
+            var modulePath = process.MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(modulePath)) throw;
+            path = modulePath;
+        }
+        return SameFile(path, executable) && !process.HasExited;
     }
 
     private static string ProcessImagePath(Process process)
