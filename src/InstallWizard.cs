@@ -406,7 +406,7 @@ public partial class MainWindow
             var url=new TextBox { IsReadOnly=local,Text=local?WslAirgetlam.Viewer:hyper?settings.ProductionAddress:settings.RemoteAddress };
             if(existing) Line("Enter the viewer address reachable from this machine. Use 127.0.0.1 only for a local viewer or local forwarding.");
             else if(local) StartLocalViewer();
-            else Guest(hyper,linux,url);
+            else Guest(hyper,linux,url,step);
             Line("Connect companions",18);
             page.Children.Add(url);
             if(!local) Line("Use the management address, for example http://192.168.1.20:8317. Only connect over a trusted private network.");
@@ -917,8 +917,69 @@ public partial class MainWindow
                 throw new IOException("Capture on pktmon0 was not confirmed. Check the Web UI for errors.");
             });
         }
-        void Guest(bool hyper,bool linux,TextBox url)
+        void Guest(bool hyper,bool linux,TextBox url,int step)
         {
+            if(hyper && linux && step==1)
+            {
+                Line("Headless Debian 13",20);
+                Line("Nuadha creates a 2 CPU, 4 GB VM with a 64 GB expanding disk. Debian and Airgetlam start automatically. The first download is 3 GiB. No Linux sign-in is needed.");
+                Btn("Check Hyper-V or set up an external switch",()=>ShowHyperSetup(win));
+                if(!IsAdministrator){
+                    Btn("Continue as administrator",()=>RestartSetup(win,"vm-linux"));
+                } else {
+                    Line("Select the external switch carrying game traffic. Nuadha enables port mirroring on this switch and uses the Default Switch for management.");
+                    var switches=new ComboBox { DisplayMemberPath="Name" };
+                    page.Children.Add(switches);
+                    var status=new TextBlock {TextWrapping=TextWrapping.Wrap,Foreground=Brushes.LightSteelBlue};
+                    async Task LoadSwitches(){
+                        switches.ItemsSource=null;
+                        try{
+                            var json=await RunWindowsPowerShellAsync("""
+                                $ErrorActionPreference='Stop'
+                                $null=Get-VMSwitch -Name 'Default Switch'
+                                ConvertTo-Json -InputObject @(Get-VMSwitch -SwitchType External | Select-Object @{Name='Id';Expression={$_.Id.ToString()}},Name) -Compress
+                                """);
+                            var choices=System.Text.Json.JsonSerializer.Deserialize<CloudSwitch[]>(json)??[];
+                            switches.ItemsSource=choices;
+                            if(choices.Length==1)switches.SelectedIndex=0;
+                            status.Text=choices.Length==0?"Create an external switch in Hyper-V Manager, then refresh.":"";
+                        }catch(Exception e){status.Text="Check Hyper-V and the Default Switch. "+e.Message;}
+                    }
+                    Btn("Refresh switches",async ()=>await LoadSwitches());
+                    _=LoadSwitches();
+                    var tables=new CheckBox{Content="Include game tables and English names from my game dump",IsChecked=true};
+                    page.Children.Add(tables);
+                    Btn("Game data settings",()=>GameDataSettingsClicked(win,new RoutedEventArgs()));
+                    Line("The SSH admin key stays in your Windows profile under .ssh\\Nuadha-Capture. Only use trusted networks. Other guests on the Default Switch may reach the viewer.");
+                    page.Children.Add(status);
+                    var progress=new ProgressBar{Height=5,IsIndeterminate=true,Visibility=Visibility.Collapsed};
+                    page.Children.Add(progress);
+                    Button? install=null;
+                    install=Job("Set up headless Debian and Airgetlam",async ()=>{
+                        if(switches.SelectedItem is not CloudSwitch network)throw new IOException("Choose the game connection's external switch first.");
+                        string? dump=null;
+                        if(tables.IsChecked==true){
+                            var data=GameDataSettings.Load();
+                            dump=string.IsNullOrWhiteSpace(data.DumpRoot)?data.DumpLocation:data.DumpRoot;
+                            if(string.IsNullOrWhiteSpace(dump)||!Directory.Exists(dump))throw new IOException("Extract the dump in Game data settings, or uncheck game tables for basic capture.");
+                        }
+                        if(MessageBox.Show(win,$"Start Nuadha-Capture and mirror game traffic from {network.Name} to its Monitor adapter? This changes the external switch's mirror settings.","Set up Debian",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return "Canceled.";
+                        progress.Visibility=Visibility.Visible;
+                        try{
+                            url.Text=await InstallHeadless(network,dump,text=>status.Text=text);
+                            status.Text="Checking port mirroring...";
+                            var adapter=(await GetMirrorAdaptersAsync()).SingleOrDefault(x=>x.Vm=="Nuadha-Capture" && x.Adapter=="Monitor" && x.Switch==network.Name)
+                                ?? throw new IOException("The monitoring adapter changed. Review the VM in Hyper-V Manager.");
+                            if(!adapter.Source || adapter.Destination!="Destination")await ConfigureMirrorAsync(adapter);
+                            install!.IsEnabled=false;
+                            return $"Debian is running. Select Use this source below, then check for game traffic. For SSH maintenance, connect as nuadha@{new Uri(url.Text).Host} with the Nuadha-Capture key.";
+                        }finally{progress.Visibility=Visibility.Collapsed;status.Text="";}
+                    });
+                }
+                Btn("Use a Linux ISO or existing VM instead",()=>Configure("production",true,false,2));
+                return;
+            }
+
             Line((hyper?"Prepare the virtual machine":"Wire the monitoring port"),18);
             if(hyper){
                 Line("Game adapter   >   External switch   >   Mirror destination on the VM");
@@ -999,7 +1060,7 @@ public partial class MainWindow
                 if(copy.IsEnabled)url.Text=$"http://{addr}:8317";
                 command.Text=copy.IsEnabled?(linux?"grep '  airgetlam$' SHA256SUMS | sha256sum -c - && chmod +x airgetlam && sudo setpriv --reuid=$(id -u) --regid=$(id -g) --clear-groups --no-new-privs --bounding-set=-all,+net_raw --inh-caps=-all,+net_raw --ambient-caps=-all,+net_raw ./airgetlam":
                     "if ((Get-Content SHA256SUMS) -contains ((Get-FileHash .\\airgetlam.exe).Hash + '  airgetlam.exe')) { .\\airgetlam.exe")+
-                    $" serve -bind {addr} -port 8317 -api-port 0 -database me.sqlite -general-database general.sqlite -data GameDump -auction-timezone America/Los_Angeles"+
+                    $" serve -bind {addr} -port 8317 -api-port 0 -database "+(linux?"\"$PWD/me.sqlite\" -general-database \"$PWD/general.sqlite\"":"(Join-Path $PWD me.sqlite) -general-database (Join-Path $PWD general.sqlite)")+" -data GameDump -auction-timezone America/Los_Angeles"+
                     (linux?"":" } else { throw 'Checksum failed' }"):"Enter a private LAN IPv4 address.";
             };
         }

@@ -9,6 +9,22 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--headless-tables"])
+{
+    var folder=Directory.CreateTempSubdirectory();
+    try {
+        var db=Directory.CreateDirectory(Path.Combine(folder.FullName,"data","db"));
+        File.WriteAllText(Path.Combine(db.FullName,"Race.xml"),"<test/>");
+        File.WriteAllText(Path.Combine(db.FullName,"private.sqlite"),"private");
+        var path=Path.Combine(folder.FullName,"seed.zip");
+        MainWindow.PackTables(folder.FullName,path);
+        using var archive=System.IO.Compression.ZipFile.OpenRead(path);
+        if(archive.Entries.Count!=1 || archive.GetEntry("db/race.xml")==null)throw new Exception("Wrong Linux tables");
+        Console.WriteLine("Headless table packaging passed.");
+    } finally { folder.Delete(true); }
+    return;
+}
+
 if (args is ["--capture-details"])
 {
     foreach (bool restart in new[] { false, true })

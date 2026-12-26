@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.0.24</Version>
+    <Version>1.0.25</Version>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
@@ -15,6 +15,8 @@
     <AssemblyMetadata Include="ReportsDsn" Value="$(ReportsDsn)" />
     <Page Remove="src/App.xaml" />
     <ApplicationDefinition Include="src/App.xaml" />
+    <EmbeddedResource Include="scripts/remote-update.py" LogicalName="Nuadha.UpdateGuest" />
+    <EmbeddedResource Include="scripts/Headless.ps1" LogicalName="Nuadha.Headless.ps1" />
     <EmbeddedResource Include="companions.json" LogicalName="Nuadha.Companions" />
     <Resource Include="NuadhaPortrait.png" />
     <Resource Include="CompanionIcons/*.ico" />

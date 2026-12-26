@@ -40,6 +40,9 @@
     <Page Include="..\src\MainWindow.xaml" Link="MainWindow.xaml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../src/Headless.cs" Link="Headless.cs" />
+    <EmbeddedResource Include="../scripts/Headless.ps1" LogicalName="Nuadha.Headless.ps1" />
+    <EmbeddedResource Include="../scripts/remote-update.py" LogicalName="Nuadha.UpdateGuest" />
     <Compile Include="../src/InstallWizard.cs" Link="InstallWizard.cs" />
     <EmbeddedResource Include="../scripts/PacketFeed.py" LogicalName="Nuadha.PacketFeed.py" />
   </ItemGroup>
