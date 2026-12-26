@@ -3,5 +3,10 @@
     "Name": "Looted",
     "Repository": "Looted",
     "Description": "Spot nearby loot and compare new gear against your reforge priorities."
+  },
+  {
+    "Name": "MabiStonks",
+    "Repository": "MabiStonks",
+    "Description": "Track auction sales, search inventories and get Fynn harvest reminders."
   }
 ]

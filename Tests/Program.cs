@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -8,6 +8,24 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
+
+if (args is ["--verify-stonks"])
+{
+    var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+    var path = Path.Combine(folder, "MabiStonks.exe");
+    try
+    {
+        var release = await CompanionRelease.Find(new AppEntry("test", "MabiStonks", path, ""), newInstall: true)
+            ?? throw new Exception("Missing MabiStonks release");
+        Directory.CreateDirectory(folder);
+        await CompanionRelease.DownloadVerified(CompanionRelease.Repository(release.Entry)!, release.Asset, release.Digest, path);
+        if (await CompanionRelease.Find(release.Entry) != null) throw new Exception("Version mismatch");
+        if (!File.Exists(path)) throw new Exception("Missing installed file");
+        Console.WriteLine($"Verified MabiStonks {release.Version}");
+    }
+    finally { File.Delete(path); if (Directory.Exists(folder)) Directory.Delete(folder); }
+    return;
+}
 
 if (args is ["--update-scope"])
 {
