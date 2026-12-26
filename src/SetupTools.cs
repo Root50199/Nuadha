@@ -148,6 +148,35 @@ public partial class MainWindow
             catch (Exception ex) { settings.RemoteAddress = prior; result.Text = ex.Message; }
         }
         url.IsReadOnly = settings.CompanionSource == "remote";
+        body.Children.Add(new TextBlock { Text = "Remote updates (optional) — install nuadha-update on the other computer and verify SSH key access first. Clear the username to disable.", TextWrapping = TextWrapping.Wrap });
+        var login = new TextBox { Text = settings.RemoteUpdateUser, ToolTip = "Remote SSH username" };
+        body.Children.Add(login);
+        var applyRemote = new Button { Content = "Save SSH update access for this address" };
+        body.Children.Add(applyRemote);
+        applyRemote.Click += (_, _) =>
+        {
+            var user = login.Text.Trim();
+            var address = settings.RemoteAddress;
+            if (user != "" && (url.Text.Trim().TrimEnd('/') != address.TrimEnd('/') ||
+                !ViewerUpdates.RemoteEnabled(new Settings { RemoteAddress = address, RemoteUpdateAddress = address, RemoteUpdateUser = user }, address)))
+            {
+                result.Text = "Enter a valid remote viewer address and SSH username.";
+                return;
+            }
+            var old = (settings.RemoteUpdateUser,settings.RemoteUpdateAddress);
+            settings.RemoteUpdateUser = user;
+            settings.RemoteUpdateAddress = user == "" ? "" : address;
+            try
+            {
+                SettingsStore.Save(settings);
+                result.Text = user == "" ? "Remote updates disabled." : "Remote updates enabled for " + address;
+            }
+            catch (Exception ex)
+            {
+                (settings.RemoteUpdateUser,settings.RemoteUpdateAddress) = old;
+                result.Text = ex.Message;
+            }
+        };
         url.LostKeyboardFocus += (_, _) => Persist();
         window.Closing += (_, _) => Persist();
         test.Click += async (_, _) =>

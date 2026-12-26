@@ -24,3 +24,5 @@ Select the guest's direct LAN address in Source, then open Settings > Backup & R
 2. In that account's home folder create `nuadha-history.json`. Use the viewer port and actual absolute database paths. For example, `{"8318":{"private":"/data/me.sqlite","general":"/data/general.sqlite"}}`. Windows paths can use forward slashes.
 3. Set up key-based OpenSSH access for that account. Verify the guest host key independently before trusting it. Enter the SSH username in Nuadha.
 4. Export a backup first. Stop the guest viewer before Merge, Update or Purge and restart it afterward. Purge permanently clears the selected history.
+
+[Set up remote Airgetlam updates](scripts/RemoteUpdates.md)

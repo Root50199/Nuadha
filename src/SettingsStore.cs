@@ -11,6 +11,8 @@ internal sealed class Settings
 {
     public string? PendingSetup { get; set; }
     public bool AutoUpdateApps { get; set; }
+    public string RemoteUpdateAddress { get; set; } = "";
+    public string RemoteUpdateUser { get; set; } = "";
     public string RemoteAddress { get; set; } = "";
     public string CompanionSource { get; set; } = "default";
     internal const string DefaultProduction = "http://127.0.0.1:8318";

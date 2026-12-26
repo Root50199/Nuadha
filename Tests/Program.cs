@@ -14,6 +14,13 @@ if (args is ["--update-scope"])
     if (!ViewerUpdates.ManagedHere("wsl") || !ViewerUpdates.ManagedHere("production") ||
         ViewerUpdates.ManagedHere("remote") || ViewerUpdates.ManagedHere("unknown"))
         throw new Exception("Unexpected update target");
+    var config = new Settings { RemoteAddress = "http://guest:8317", RemoteUpdateUser = "operator" };
+    if (ViewerUpdates.RemoteEnabled(config,config.RemoteAddress)) throw new Exception("Missing opt-in");
+    config.RemoteUpdateAddress = config.RemoteAddress;
+    if (!ViewerUpdates.RemoteEnabled(config,config.RemoteAddress) || ViewerUpdates.RemoteEnabled(config,"http://other:8317"))
+        throw new Exception("Invalid SSH scope");
+    config.RemoteUpdateUser = "-oProxyCommand";
+    if (ViewerUpdates.RemoteEnabled(config,config.RemoteAddress)) throw new Exception("Invalid user");
     Console.WriteLine("Update scope passed");
     return;
 }

@@ -66,6 +66,47 @@ internal static class ViewerUpdates
 
     internal static bool ManagedHere(string key) => key is "wsl" or "production";
 
+    internal static bool RemoteEnabled(Settings s, string address) =>
+        address.TrimEnd('/') == s.RemoteAddress.TrimEnd('/') &&
+        address.TrimEnd('/') == s.RemoteUpdateAddress.TrimEnd('/') &&
+        Regex.IsMatch(s.RemoteUpdateUser, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z") &&
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && !uri.IsLoopback &&
+        uri.Scheme is "http" or "https" && uri.UserInfo == "" && uri.Port > 0 &&
+        Regex.IsMatch(uri.IdnHost, @"\A[a-zA-Z0-9:][a-zA-Z0-9:.-]*\z");
+
+    internal static async Task InstallRemote(Settings s, string address, string revision)
+    {
+        if (!RemoteEnabled(s,address) || !Regex.IsMatch(revision, @"\A[a-f0-9]{7,40}\z"))
+            throw new IOException("Check remote update authorization in Separate machine setup.");
+        var uri = new Uri(address);
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"OpenSSH","ssh.exe"))
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true,
+            RedirectStandardOutput = true, RedirectStandardInput = true
+        };
+        foreach (var arg in new[] { "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10",
+            "-l", s.RemoteUpdateUser, uri.IdnHost, "nuadha-update", uri.Port.ToString(), revision })
+            start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new IOException("Install Windows OpenSSH Client.");
+        process.StandardInput.Close();
+        var error = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException)
+        {
+            process.Kill(true);
+            throw new IOException("SSH timed out. Check the remote service before retrying.");
+        }
+        await output;
+        var detail = (await error).Trim();
+        if (process.ExitCode != 0)
+            throw new IOException("Check SSH access and nuadha-update on the remote PC. " + detail[..Math.Min(400, detail.Length)]);
+        if (!await Matches(address,revision))
+            throw new IOException("Remote viewer did not report the expected build. Check the selected address.");
+    }
+
     internal const string Releases = "https://github.com/Root50199/Airgetlam-Releases/releases/latest";
     internal static readonly HttpClient Public = new() { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 2_000_000 };
     static ViewerUpdates() => Public.DefaultRequestHeaders.UserAgent.ParseAdd("Nuadha/1.0");
@@ -592,6 +633,13 @@ public partial class MainWindow
                 {
                     try
                     {
+                        if (target.Key == "remote")
+                        {
+                            ViewerUpdatesButton.Content = "Updating separate machine...";
+                            await ViewerUpdates.InstallRemote(settings,target.Address,revision);
+                            LogUpdates(target.Name + " - Updated and verified.", true);
+                            continue;
+                        }
                         if (!ViewerUpdates.ManagedHere(target.Key)) continue;
                         var check = await CheckParser(target, revision, parserMetadata);
                         if (check.Matches) continue;
@@ -798,7 +846,7 @@ public partial class MainWindow
         try
         {
             var sources = ViewerUpdates.Sources(settings).ToList();
-            if (sources.Any(t => t.Key == "remote"))
+            if (sources.Any(t => t.Key == "remote" && !ViewerUpdates.RemoteEnabled(settings,t.Address)))
                 notes.Add("Separate machine - Check and install Airgetlam updates on that computer.");
             var targets = sources.Where(t => ViewerUpdates.ManagedHere(t.Key)).ToList();
 #if NUADHA_DEVELOPMENT
@@ -814,6 +862,7 @@ public partial class MainWindow
                 catch (Exception ex) { failed = true; notes.Add("Developer builds - " + ex.Message); }
             }
 #endif
+            targets.AddRange(sources.Where(t => t.Key == "remote" && ViewerUpdates.RemoteEnabled(settings,t.Address)));
             if (targets.Count > 0)
             {
                 try
