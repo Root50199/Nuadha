@@ -112,6 +112,16 @@ internal static class ViewerUpdates
     static ViewerUpdates() => Public.DefaultRequestHeaders.UserAgent.ParseAdd("Nuadha/1.0");
     private static readonly Dictionary<string,(DateTime Until,string? Data)> cache = new();
     internal static void ClearCache() => cache.Clear();
+    internal static async Task<string> RefreshParserRelease(string previous)
+    {
+        const string repo = "Airgetlam-Releases";
+        cache.Remove(repo);
+        var latest = await LatestRelease(repo) ?? throw new IOException("Airgetlam release unavailable. Check GitHub and try again.");
+        if (CompanionRelease.ParseVersion(ReleaseInfo(latest).Tag) < CompanionRelease.ParseVersion(ReleaseInfo(previous).Tag))
+            throw new IOException("GitHub returned an older Airgetlam release. Retry later.");
+        return latest;
+    }
+
     internal static async Task<string?> LatestRelease(string repo)
     {
         if (repo != "Nuadha" && cache.TryGetValue(repo,out var hit) && hit.Until > DateTime.UtcNow) return hit.Data;
@@ -626,9 +636,12 @@ public partial class MainWindow
         ViewerUpdatesButton.IsEnabled = false;
         try
         {
-            if (manual && parserMetadata != null)
+            if (manual && parserMetadata != null && parserTargets.Count > 0)
             {
-                var revision = ViewerUpdates.ReleaseInfo(parserMetadata).Revision;
+                ViewerUpdatesButton.Content = "Checking latest Airgetlam release...";
+                parserMetadata = await ViewerUpdates.RefreshParserRelease(parserMetadata);
+                var release = ViewerUpdates.ReleaseInfo(parserMetadata);
+                var revision = release.Revision;
                 foreach (var target in parserTargets)
                 {
                     try
@@ -654,7 +667,7 @@ public partial class MainWindow
                         {
                             var head = await ViewerUpdates.LatestAsync();
                             if (!head.StartsWith(revision, StringComparison.Ordinal))
-                                throw new IOException("Private main differs from the release. Update this developer build separately.");
+                                throw new IOException($"Private main ({head[..7]}) differs from {release.Tag} ({revision[..7]}). Update this developer build separately.");
                             ViewerUpdatesButton.Content = "Installing on " + target.Name + "...";
                             var status = await ViewerUpdates.CheckAsync(target.Key, target.Address, head, true);
                             LogUpdates(target.Name + " - " + status, true);

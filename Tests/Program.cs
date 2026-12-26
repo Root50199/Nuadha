@@ -230,6 +230,15 @@ if (args is ["--deploy-wsl"])
     Console.WriteLine(await ViewerUpdates.CheckAsync("wsl", "", revision, true));
     return;
 }
+if (args is ["--refresh-parser"])
+{
+    var old = """{"tag_name":"v0.1.8","body":"Built from b7f093c."}""";
+    var result = ViewerUpdates.ReleaseInfo(await ViewerUpdates.RefreshParserRelease(old));
+    if (!(await ViewerUpdates.LatestAsync()).StartsWith(result.Revision, StringComparison.Ordinal))
+        throw new Exception("Public and private builds differ.");
+    Console.WriteLine(result);
+    return;
+}
 if (args is ["--update-checks"])
 {
     string revision = new string('a', 40);
