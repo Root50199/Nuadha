@@ -266,9 +266,9 @@ public partial class MainWindow : Window
     {
         if (checkingCapture || controllingCapture) return;
         checkingCapture = true;
+        var source = manager.Selection;
         try
         {
-            var source = manager.Selection;
             var address = source.Address;
             PacketReaderSetup.ToolTip = ReaderState() is {Length: >0} health ? health : "Start or reconnect the Windows Packet Monitor reader";
             PacketReaderSetup.Visibility = settings.Airgetlam != null || address?.TrimEnd('/') == WslAirgetlam.Viewer.TrimEnd('/') ? Visibility.Visible : Visibility.Collapsed;
@@ -281,23 +281,18 @@ public partial class MainWindow : Window
                 return;
             }
             var stateTask = captureHttp.GetStringAsync(address + "/api/v2/connection");
-            var clientsTask = captureHttp.GetStringAsync(address + "/api/v2/clients");
-            var restartTask = captureHttp.GetStringAsync(address + "/api/v2/restart");
-            await Task.WhenAll(stateTask, clientsTask, restartTask, RefreshAdapterLabels(address));
+            var details = CaptureDetails.Read(captureHttp, address);
+            await Task.WhenAll(stateTask, details, RefreshAdapterLabels(address));
             if (manager.Selection != source || controllingCapture) return;
             using var state = System.Text.Json.JsonDocument.Parse(await stateTask);
-            using var clients = System.Text.Json.JsonDocument.Parse(await clientsTask);
-            using var restart = System.Text.Json.JsonDocument.Parse(await restartTask);
+            var info = await details;
             var root = state.RootElement;
             var running = root.GetProperty("running").GetBoolean();
             var label = running ? "Capturing" : root.GetProperty("failed").GetBoolean() ? "Capture failed" : "Stopped";
-            var list = clients.RootElement.GetProperty("clients").EnumerateArray();
-            var active = list.Count(c => c.GetProperty("active").GetBoolean());
-            var degraded = list.Count(c => c.GetProperty("degraded").GetBoolean());
             var revision = root.GetProperty("revision").GetString() ?? "";
             var options = root.GetProperty("settings");
             string Field(string key, string fallback) => options.GetProperty(key).GetString() is { Length: > 0 } s ? s : fallback;
-            CaptureState.Text = $"Airgetlam ({source.Source})   {label}    {active} active   {degraded} degraded   {ViewerUpdates.VersionLabel(revision)}   Build {revision[..Math.Min(10,revision.Length)]}";
+            CaptureState.Text = $"Airgetlam ({source.Source})   {label}    {info.Clients}   {ViewerUpdates.VersionLabel(revision)}   Build {revision[..Math.Min(10,revision.Length)]}";
             var adapters = new List<string> { Field("device","No adapter"), Field("monitor_device","") };
             if (options.TryGetProperty("extra_devices", out var extra))
                 adapters.AddRange(extra.EnumerateArray().Select(item => item.GetString() ?? ""));
@@ -329,16 +324,18 @@ public partial class MainWindow : Window
             SetConnection(address);
             CaptureStart.IsEnabled = !running && !string.IsNullOrEmpty(next.GetProperty("device").GetString());
             CaptureStop.IsEnabled = running;
-            CaptureRestart.IsEnabled = restart.RootElement.GetProperty("available").GetBoolean() && !restart.RootElement.GetProperty("pending").GetBoolean();
+            CaptureRestart.IsEnabled = info.Restart;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            if (manager.Selection != source || controllingCapture) return;
             ConnectionEditor.IsEnabled = false;
-            bool local = settings.CompanionSource == "wsl" && settings.Airgetlam != null;
-            CaptureState.Text = local ? "Airgetlam | Viewer unavailable. Check the WSL reader, then select Start." : "Airgetlam | Status unavailable";
-            CaptureConnection.Text = manager.Selection.Address ?? "";
+            bool stopped = settings.CompanionSource == "wsl" && settings.Airgetlam != null &&
+                ex.GetBaseException() is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused };
+            CaptureState.Text = stopped ? "Airgetlam | WSL viewer offline. Select Start to launch it." : "Airgetlam | Status unavailable. Retrying...";
+            CaptureConnection.Text = source.Address + "   " + ex.GetBaseException().Message;
             CaptureStop.IsEnabled = CaptureRestart.IsEnabled = false;
-            CaptureStart.IsEnabled = local && !controllingCapture;
+            CaptureStart.IsEnabled = stopped;
             SetConnection(null);
         }
         finally { checkingCapture = false; }
@@ -603,9 +600,9 @@ public partial class MainWindow : Window
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(viewer.Uri.AbsoluteUri) { UseShellExecute = true });
                 return;
             }
+            if (action == "start") CaptureStart.IsEnabled = false;
             if (action == "start" && checkedAddress != address && settings.CompanionSource == "wsl" && settings.Airgetlam != null)
             {
-                CaptureStart.IsEnabled = false;
                 CaptureState.Text = "Starting WSL viewer...";
                 var viewerStatus = await manager.ControlAsync(WslAirgetlam.Id, "start");
                 FooterMessage = viewerStatus.Error ?? "WSL viewer started.";

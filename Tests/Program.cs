@@ -9,6 +9,19 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--capture-details"])
+{
+    foreach (bool restart in new[] { false, true })
+    {
+        using var http = new HttpClient(new CaptureResponses(restart));
+        var info = await CaptureDetails.Read(http, "http://localhost");
+        if (info.Restart != restart || info.Clients != (restart ? "Client counts unavailable" : "1 active   0 degraded"))
+            throw new Exception("Optional capture endpoints must fail independently");
+    }
+    Console.WriteLine("Capture details checks passed");
+    return;
+}
+
 if (args is ["--verify-stonks"])
 {
     var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -626,4 +639,15 @@ static nint FixtureWindow(Process process)
     nint window = FindWindow(null, "Nuadha fixture");
     GetWindowThreadProcessId(window, out uint pid);
     return pid == process.Id ? window : 0;
+}
+
+sealed class CaptureResponses(bool restart) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        bool isRestart = request.RequestUri!.AbsolutePath == "/api/v2/restart";
+        return Task.FromResult(isRestart != restart ? new HttpResponseMessage(HttpStatusCode.NotFound) :
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(isRestart
+                ? """{"available":true,"pending":false}""" : """{"clients":[{"active":true,"degraded":false}]}""") });
+    }
 }
