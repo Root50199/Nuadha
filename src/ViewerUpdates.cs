@@ -64,6 +64,8 @@ internal static class ViewerUpdates
             yield return ("remote","Separate machine",s.RemoteAddress.TrimEnd('/'));
     }
 
+    internal static bool ManagedHere(string key) => key is "wsl" or "production";
+
     internal const string Releases = "https://github.com/Root50199/Airgetlam-Releases/releases/latest";
     internal static readonly HttpClient Public = new() { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 2_000_000 };
     static ViewerUpdates() => Public.DefaultRequestHeaders.UserAgent.ParseAdd("Nuadha/1.0");
@@ -590,8 +592,7 @@ public partial class MainWindow
                 {
                     try
                     {
-                        if (target.Key == "remote")
-                            throw new IOException("Run the installer on the separate computer. Remote installation is unavailable.");
+                        if (!ViewerUpdates.ManagedHere(target.Key)) continue;
                         var check = await CheckParser(target, revision, parserMetadata);
                         if (check.Matches) continue;
                         if (target.Key == "wsl" && await Debian("if test -f /opt/airgetlam/.nuadha-release; then echo packaged; fi") == "packaged")
@@ -796,10 +797,13 @@ public partial class MainWindow
         }
         try
         {
-            var targets = ViewerUpdates.Sources(settings).ToList();
+            var sources = ViewerUpdates.Sources(settings).ToList();
+            if (sources.Any(t => t.Key == "remote"))
+                notes.Add("Separate machine - Check and install Airgetlam updates on that computer.");
+            var targets = sources.Where(t => ViewerUpdates.ManagedHere(t.Key)).ToList();
 #if NUADHA_DEVELOPMENT
-            var managed = targets.Where(t => t.Key != "remote").ToArray();
-            targets.RemoveAll(t => t.Key != "remote");
+            var managed = targets.ToArray();
+            targets.Clear();
             if (managed.Length > 0)
             {
                 try

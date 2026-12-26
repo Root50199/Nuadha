@@ -9,6 +9,15 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--update-scope"])
+{
+    if (!ViewerUpdates.ManagedHere("wsl") || !ViewerUpdates.ManagedHere("production") ||
+        ViewerUpdates.ManagedHere("remote") || ViewerUpdates.ManagedHere("unknown"))
+        throw new Exception("Unexpected update target");
+    Console.WriteLine("Update scope passed");
+    return;
+}
+
 if (args is ["--process-check"])
 {
     using var current = Process.GetCurrentProcess();
