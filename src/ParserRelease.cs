@@ -7,9 +7,9 @@ namespace Nuadha;
 internal static class ParserRelease
 {
     const string Repo="Root50199/Airgetlam-Releases";
-    internal const string LinuxDigest="38f6f96292b3dad822cdb1a11e5328bc2a0b78c1231ffe2b65f1fb199cb597f1";
-    internal const string WindowsDigest="a94ee5e7ccf1494c0d113f3a3302acc76843f9f28a06515e4dab409865b451fe";
-    const string Tag="v0.1.9";
+    internal const string LinuxDigest="e05f90aacb1d001dafc5f292b8285a0a68da1e2db0d8240a793a72461aafd87f";
+    internal const string WindowsDigest="9f8a9f84f8bac782973493f9b420368103620a9569c657e10e056b16f3fa7aba";
+    const string Tag="v0.1.32";
     internal const string Page="https://github.com/"+Repo+"/releases/tag/"+Tag;
     private static readonly HttpClient Client=new(){MaxResponseContentBufferSize=80*1024*1024};
 

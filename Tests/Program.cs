@@ -58,6 +58,11 @@ if (args is ["--verify-stonks"])
 
 if (args is ["--update-scope"])
 {
+    using (var deployments = System.Text.Json.JsonDocument.Parse("""[{},{"deployment":""},{"deployment":null},{"deployment":"ready"}]"""))
+    {
+        if (!deployments.RootElement.EnumerateArray().Select(ViewerUpdates.HasGuestUpdater).SequenceEqual(new[]{false,false,false,true}))
+            throw new Exception("Standalone viewers must not use the private guest updater.");
+    }
     if (!ViewerUpdates.ManagedHere("wsl") || !ViewerUpdates.ManagedHere("production") ||
         ViewerUpdates.ManagedHere("remote") || ViewerUpdates.ManagedHere("unknown"))
         throw new Exception("Unexpected update target");

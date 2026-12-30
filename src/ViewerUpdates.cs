@@ -176,12 +176,19 @@ internal static class ViewerUpdates
         return digest[7..] == installed;
     }
 
-    internal static async Task<bool> Matches(string address,string revision)
+    internal static bool HasGuestUpdater(JsonElement root) =>
+        root.TryGetProperty("deployment", out var status) && status.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(status.GetString());
+
+    internal static async Task<bool> Matches(string address,string revision) =>
+        (await Probe(address, revision)).Matches;
+
+    internal static async Task<(bool Matches, bool GuestUpdater)> Probe(string address,string revision)
     {
         using var doc = JsonDocument.Parse(await Local.GetStringAsync(address + "/api/v2/"));
         if (!doc.RootElement.TryGetProperty("build_revision",out var id) || !Valid(id.GetString()))
             throw new InvalidDataException("Unknown Airgetlam build. Check the viewer address and build in Web UI.");
-        return id.GetString()!.StartsWith(revision,StringComparison.Ordinal);
+        return (id.GetString()!.StartsWith(revision,StringComparison.Ordinal), HasGuestUpdater(doc.RootElement));
     }
 
     internal static string Help(Exception e, bool viewer = false) => e switch
@@ -363,7 +370,7 @@ internal static class ViewerUpdates
         if (!root.TryGetProperty("service", out var name) || name.GetString() != "Airgetlam")
             throw new IOException("Unexpected viewer response.");
         string? installed = root.TryGetProperty("build_revision", out var revision) ? revision.GetString() : null;
-        if (target=="production" && (!root.TryGetProperty("deployment", out var capability) || string.IsNullOrEmpty(capability.GetString())))
+        if (target=="production" && !HasGuestUpdater(root))
             return "Run Bootstrap-Guest.ps1 once in the Windows VM.";
         if (installed == head) return $"Up to date ({head[..12]}).";
         if (!root.TryGetProperty("update_notice", out var route) || route.GetString() != "/api/v2/update-notice")
@@ -516,10 +523,14 @@ public partial class MainWindow
     private readonly List<(string Key, string Name, string Address)> parserTargets = new();
     private string? parserMetadata, managerMetadata;
 
-    private static async Task<(bool Matches, bool Offline)> CheckParser(
+    private static async Task<(bool Matches, bool Offline, bool GuestUpdater)> CheckParser(
         (string Key, string Name, string Address) target, string revision, string metadata)
     {
-        try { return (await ViewerUpdates.Matches(target.Address, revision), false); }
+        try
+        {
+            var probe = await ViewerUpdates.Probe(target.Address, revision);
+            return (probe.Matches, false, probe.GuestUpdater);
+        }
         catch (HttpRequestException ex) when (target.Key == "wsl" &&
             ex.InnerException is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused })
         {
@@ -530,7 +541,7 @@ public partial class MainWindow
                 flock -n -x 9 || { echo 'Debian viewer is busy. Retry after startup.' >&2; exit 1; }
                 sha256sum airgetlam | cut -d ' ' -f 1
                 """);
-            return (ViewerUpdates.OfflineMatches(metadata, installed), true);
+            return (ViewerUpdates.OfflineMatches(metadata, installed), true, false);
         }
     }
 
@@ -656,6 +667,23 @@ public partial class MainWindow
                         if (!ViewerUpdates.ManagedHere(target.Key)) continue;
                         var check = await CheckParser(target, revision, parserMetadata);
                         if (check.Matches) continue;
+                        if (target.Key == "production" && !check.GuestUpdater)
+                        {
+                            var choice = MessageBox.Show(this,
+                                $"Airgetlam at {target.Address} requires a manual update. Download {release.Tag}?\n\nYes – Windows x64\nNo – Linux x64\nCancel – Skip this update",
+                                "Download Airgetlam", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                            if (choice == MessageBoxResult.Cancel) continue;
+                            var name = choice == MessageBoxResult.Yes ? "airgetlam.exe" : "airgetlam";
+                            var asset = await Save("Airgetlam-Releases", parserMetadata, name);
+                            var folderPath = Path.GetDirectoryName(asset.File)!;
+                            await File.WriteAllTextAsync(Path.Combine(folderPath, "SHA256SUMS"), $"{asset.Digest}  {name}\n");
+                            LogUpdates($"Verified {name} {release.Tag}. Manual installation required.", true);
+                            Process.Start(new ProcessStartInfo(folderPath) { UseShellExecute = true });
+                            MessageBox.Show(this,
+                                $"Verified {asset.File}\n\nOn the viewer PC, close Airgetlam when safe, replace {name} in its existing folder and restart it with the same settings. Keep your databases and configuration.",
+                                "Airgetlam download ready", MessageBoxButton.OK, MessageBoxImage.Information);
+                            continue;
+                        }
                         if (target.Key == "wsl" && await Debian("if test -f /opt/airgetlam/.nuadha-release; then echo packaged; fi") == "packaged")
                         {
                             var asset = await Save("Airgetlam-Releases", parserMetadata, "airgetlam");
@@ -886,7 +914,7 @@ public partial class MainWindow
                     {
                         try
                         {
-                            var (matches, offline) = await CheckParser(t, release.Revision, parserMetadata);
+                            var (matches, offline, _) = await CheckParser(t, release.Revision, parserMetadata);
                             if (offline) notes.Add("WSL 2 - Viewer stopped. Checked the installed Linux file directly.");
                             releaseDiffers |= !matches;
                             if (!matches) parserTargets.Add(t);
