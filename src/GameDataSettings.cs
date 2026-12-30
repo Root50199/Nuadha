@@ -30,6 +30,15 @@ internal sealed record GameDataSettings(string Patcher = "", string InstalledTag
         return Directory.Exists(child) ? child : folder;
     }
 
+    internal static string BrowseDirectory(string current, string? fallback = null)
+    {
+        var path = current.Trim().Trim('"');
+        if (Directory.Exists(path)) return Path.GetFullPath(path);
+        if (Path.GetDirectoryName(path) is string parent && Directory.Exists(parent))
+            return Path.GetFullPath(parent);
+        return Directory.Exists(fallback) ? fallback : AppContext.BaseDirectory;
+    }
+
     internal void Save()
     {
         Directory.CreateDirectory(DirectoryPath);
@@ -160,7 +169,7 @@ public partial class MainWindow
         RefreshPatcherVersion();
         panel.Children.Add(new TextBlock { Text = "Game data", FontSize = 20, FontWeight = FontWeights.SemiBold });
         System.Action? onBrowse = null;
-        TextBox Field(string label, string value, Func<string?>? browse = null)
+        TextBox Field(string label, string value, Func<string,string?>? browse = null)
         {
             panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 10, 0, 4) });
             var row = new DockPanel();
@@ -169,7 +178,7 @@ public partial class MainWindow
             {
                 var button = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) };
                 DockPanel.SetDock(button, Dock.Right);
-                button.Click += (_, _) => { if (browse() is string path) { box.Text = path; onBrowse?.Invoke(); } };
+                button.Click += (_, _) => { if (browse(box.Text) is string path) { box.Text = path; onBrowse?.Invoke(); } };
                 row.Children.Add(button);
             }
             row.Children.Add(box);
@@ -177,18 +186,23 @@ public partial class MainWindow
             return box;
         }
 
-        string? PickFile(string filter)
+        string? PickFile(string current)
         {
-            var dialog = new OpenFileDialog { Filter = filter };
+            var dialog = new OpenFileDialog
+            {
+                Filter = "MabiPatcher|mabi-patcher.exe",
+                InitialDirectory = GameDataSettings.BrowseDirectory(current,
+                    Path.Combine(GameDataSettings.DirectoryPath, "Utilities", "MabiPatcher"))
+            };
             return dialog.ShowDialog(window) == true ? dialog.FileName : null;
         }
-        string? PickFolder()
+        string? PickFolder(string current, string? fallback)
         {
-            var dialog = new OpenFolderDialog();
+            var dialog = new OpenFolderDialog { InitialDirectory = GameDataSettings.BrowseDirectory(current, fallback) };
             return dialog.ShowDialog(window) == true ? dialog.FolderName : null;
         }
 
-        var patcher = Field("MabiPatcher executable", config.Patcher, () => PickFile("MabiPatcher|mabi-patcher.exe"));
+        var patcher = Field("MabiPatcher executable", config.Patcher, PickFile);
         var repo = Field("GitHub release repository (owner/repo)", config.ReleaseRepository);
         string manualRoot = GameDataSettings.NormalizePackage(string.IsNullOrWhiteSpace(config.PackageDirectory)
             ? config.GameRoot : config.PackageDirectory);
@@ -202,7 +216,7 @@ public partial class MainWindow
         if (detectedRoot is not null)
             panel.Children.Add(useDetected);
 
-        var packages = Field("Mabinogi package folder (contains .it files)", manualRoot, PickFolder);
+        var packages = Field("Mabinogi package folder (contains .it files)", manualRoot, current => PickFolder(current, detectedRoot));
         var packageRow = (DockPanel)packages.Parent;
         void ShowInstallPath()
         {
@@ -217,7 +231,7 @@ public partial class MainWindow
         };
         useDetected.Unchecked += (_, _) => ShowInstallPath();
         ShowInstallPath();
-        var dump = Field("Dump location (defaults to GameDump beside Nuadha)", config.DumpLocation, PickFolder);
+        var dump = Field("Dump location (defaults to GameDump beside Nuadha)", config.DumpLocation, current => PickFolder(current, config.DumpRoot));
         var rowDump = (DockPanel)dump.Parent;
         rowDump.Children.Remove(dump);
         var holder = new Grid();
@@ -355,6 +369,9 @@ public partial class MainWindow
 
         var advanced = new StackPanel { Margin = new Thickness(8) };
         advanced.Children.Add(new TextBlock { Text = $"Authenticated HTTPS API on port {settings.Port}. Allow only trusted clients through the firewall.", TextWrapping = TextWrapping.Wrap });
+        var firewall = new Button { Content = "Request Nuadha firewall access", Margin = new Thickness(0, 8, 0, 0) };
+        firewall.Click += async (_, _) => await FirewallAccess.Request(window, firewall, settings.Port);
+        panel.Children.Add(firewall);
         AddAirgetlamSettings(panel, window, advanced);
         advanced.Children.Add(new TextBlock
         {

@@ -33,6 +33,7 @@
     <Compile Include="..\src\SingleInstance.cs" Link="SingleInstance.cs" />
     <Compile Include="..\src\MainWindow.xaml.cs" Link="MainWindow.xaml.cs" />
     <Compile Include="..\src\InstallPreferences.cs" Link="InstallPreferences.cs" />
+    <Compile Include="../src/FirewallAccess.cs" Link="FirewallAccess.cs" />
     <Compile Include="..\src\GameDataSettings.cs" Link="GameDataSettings.cs" />
     <Compile Include="..\src\SetupTools.cs" Link="SetupTools.cs" />
     <Compile Include="..\src\HyperVSetup.cs" Link="HyperVSetup.cs" />

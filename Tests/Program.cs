@@ -9,6 +9,23 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--browse"])
+{
+    var dir = Directory.CreateTempSubdirectory();
+    try
+    {
+        var file = Path.Combine(dir.FullName, "mabi-patcher.exe");
+        if (GameDataSettings.BrowseDirectory(file) != dir.FullName ||
+            GameDataSettings.BrowseDirectory(dir.FullName) != dir.FullName ||
+            GameDataSettings.BrowseDirectory("", dir.FullName) != dir.FullName ||
+            GameDataSettings.BrowseDirectory("") != AppContext.BaseDirectory)
+            throw new Exception("Unexpected browse folder");
+        Console.WriteLine("Browse directory tests passed.");
+    }
+    finally { dir.Delete(); }
+    return;
+}
+
 if (args is ["--headless-tables"])
 {
     var folder=Directory.CreateTempSubdirectory();
