@@ -9,6 +9,8 @@ internal sealed record AppEntry(string Id, string Name, string Executable, strin
 
 internal sealed class Settings
 {
+    public string? ReaderMac { get; set; }
+    public bool ReaderStopped { get; set; }
     public string? PendingSetup { get; set; }
     public bool AutoUpdateApps { get; set; }
     public string RemoteUpdateAddress { get; set; } = "";

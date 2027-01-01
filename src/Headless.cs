@@ -68,7 +68,7 @@ public partial class MainWindow
         using var update=typeof(MainWindow).Assembly.GetManifestResourceStream("Nuadha.UpdateGuest") ?? throw new IOException("Missing update helper.");
         using var content=new MemoryStream();
         await update.CopyToAsync(content);
-        var script=(await reader.ReadToEndAsync()).Replace("@UPDATE@",Convert.ToBase64String(content.ToArray()));
+        var script=(await reader.ReadToEndAsync()).Replace("@UPDATE@",Convert.ToBase64String(content.ToArray())).Replace("@LINUX_DIGEST@",ParserRelease.LinuxDigest);
         var zip=Path.Combine(Path.GetTempPath(),"Nuadha-"+Guid.NewGuid()+".zip");
         try {
             if(dump!=null)

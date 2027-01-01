@@ -20,7 +20,7 @@ Keep backups and exported credentials private. Setup preselects optional error r
 
 Select the guest's direct LAN address in Source, then open Settings > Backup & Restore. Confirm the address before making changes. A forwarded localhost address cannot be used for remote maintenance.
 
-1. On the guest, install the matching history helper from the Nuadha release on the recorder account's PATH. On Linux rename it to `nuadha-history` and make it executable. On Windows use `nuadha-history.exe`.
+1. Install Airgetlam 0.1.33 or later on the guest. Put its directory on the recorder account's PATH so SSH can run `airgetlam history`. Existing database mappings still work.
 2. In that account's home folder create `nuadha-history.json`. Use the viewer port and actual absolute database paths. For example, `{"8318":{"private":"/data/me.sqlite","general":"/data/general.sqlite"}}`. Windows paths can use forward slashes.
 3. Set up key-based OpenSSH access for that account. Verify the guest host key independently before trusting it. Enter the SSH username in Nuadha.
 4. Export a backup first. Stop the guest viewer before Merge, Update or Purge and restart it afterward. Purge permanently clears the selected history.

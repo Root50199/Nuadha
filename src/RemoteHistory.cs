@@ -20,7 +20,7 @@ internal static class RemoteHistory
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in new[] { "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
             "-o", "ForwardAgent=no", "-o", "ConnectTimeout=10", "-l", user, viewer.IdnHost,
-            "nuadha-history", "remote", viewer.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), role, action })
+            "airgetlam", "history", "remote", viewer.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), role, action })
             info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new IOException("Could not start OpenSSH.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
@@ -52,7 +52,7 @@ internal static class RemoteHistory
             }
             await process.WaitForExitAsync(token);
             var error = (await errors).Trim();
-            if (process.ExitCode != 0) throw new IOException($"Guest maintenance failed. Check SSH access and the guest helper. {error}");
+            if (process.ExitCode != 0) throw new IOException($"Guest maintenance failed. Check SSH access and that Airgetlam 0.1.33 or later is on the guest PATH. {error}");
             if (temp != null)
             {
                 var header = new byte[100];

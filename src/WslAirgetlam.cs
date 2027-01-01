@@ -125,7 +125,14 @@ internal static class WslAirgetlam
                 *) die 'Invalid role.' ;;
             esac
             stage=$(mktemp -d "$root/import.XXXXXXXX")
-            trap 'rm -f "$stage/helper" "$stage/source"; rmdir "$stage"' EXIT
+            trap 'rm -f "$stage/source" "$stage/airgetlam"; rmdir "$stage"' EXIT
+            # A packaged viewer installed before integrated history can still be
+            # used for capture. Run the installer-bundled Airgetlam for maintenance.
+            if [[ -e .nuadha-release && $5 != - ]] && [[ $(sha256sum "$app" | cut -d ' ' -f 1) == "$7" ]]; then
+                install -m 700 "$(wslpath -u "$5")" "$stage/airgetlam"
+                echo "$6  $stage/airgetlam" | sha256sum --status -c - || die 'Bundled Airgetlam verification failed.'
+                app=$stage/airgetlam
+            fi
             input=
             if [[ $3 == merge ]]; then
                 src=$(wslpath -u "$4")
@@ -133,14 +140,13 @@ internal static class WslAirgetlam
                 input=$stage/source
                 cp -- "$src" "$input"
             fi
-            helper=./nuadha-history
-            if [[ ${5:-} == bundled ]]; then
-                helper=$stage/helper
-                cat > "$helper"
-                [[ $(stat -c %s "$helper") == "$6" ]] || die 'Database helper transfer incomplete.'
-                chmod 700 "$helper"
+            if [[ $3 == merge ]]; then
+                "$app" history merge "$2" "$root/$db" "$input"
+            elif [[ $3 == purge ]]; then
+                "$app" history purge "$2" "$root/$db"
+            else
+                die 'Unknown database operation.'
             fi
-            "$helper" "$2" "$3" "$root/$db" "$input"
             exit 0
         fi
         if [[ $1 == stop ]]; then
@@ -153,22 +159,27 @@ internal static class WslAirgetlam
             done
             die 'Viewer did not exit gracefully.'
         fi
-        if [[ $1 == prepare ]]; then
+        # Scope Go runtime defaults to the viewer, never the shared WSL VM.
+        export GOMAXPROCS=2 GOMEMLIMIT=1536MiB
+        if [[ $1 == prepare || $1 == prepare-direct ]]; then
             stage=$(mktemp -d "$root/stage.XXXXXXXX")
             trap 'rm -f "$stage/catalog.json" "$stage/ops.txt" "$stage/me.sqlite" "$stage/general.sqlite"; rmdir "$stage"' EXIT
             [[ -f /usr/share/zoneinfo/America/Los_Angeles ]] || die 'Game-server time zone unavailable in Debian.'
             src=$(wslpath -u "$2")
-            if [[ -d $src ]]; then
+            # Cold launches read the dump directly. Keep preflight before a restart.
+            if [[ $1 == prepare-direct ]]; then
+                [[ -d $src ]] || die 'The game dump directory is no longer available.'
+            elif [[ -d $src ]]; then
                 "$app" compile-data -data "$src" > "$stage/catalog.json"
             else
                 cp -- "$src" "$stage/catalog.json"
             fi
-            [[ -s $stage/catalog.json ]] || die 'Empty game catalog.'
+            [[ $1 == prepare-direct || -s $stage/catalog.json ]] || die 'Empty game catalog.'
             if [[ $3 != - ]]; then
                 cp -- "$(wslpath -u "$3")" "$stage/ops.txt"
                 [[ -s $stage/ops.txt && $(stat -c %s "$stage/ops.txt") -le 1048576 ]] || die 'Invalid opcode file size.'
             fi
-            mv -f "$stage/catalog.json" "$root/catalog.json"
+            if [[ $1 == prepare ]]; then mv -f "$stage/catalog.json" "$root/catalog.json"; fi
             if [[ -e $stage/ops.txt ]]; then mv -f "$stage/ops.txt" "$root/ops.txt"; fi
             exit 0
         fi
@@ -199,20 +210,9 @@ internal static class WslAirgetlam
 
     private static async Task RunAsync(params string[] args)
     {
-        using var helper = args[0]=="history" ? typeof(WslAirgetlam).Assembly.GetManifestResourceStream("Nuadha.History") : null;
         var command=Command(args);
-        if(helper!=null){
-            command.RedirectStandardInput=true;
-            command.ArgumentList.Add("bundled");
-            command.ArgumentList.Add(helper.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
         using var p = Process.Start(command) ?? throw new IOException("WSL did not start.");
         var errors = p.StandardError.ReadToEndAsync();
-        if(helper!=null){
-            try { await helper.CopyToAsync(p.StandardInput.BaseStream); }
-            catch(IOException) when(p.HasExited && p.ExitCode!=0) { throw new IOException(await errors); }
-            finally { p.StandardInput.Close(); }
-        }
         // Never relaunch the viewer while a maintenance job is still writing.
         using var timeout = new CancellationTokenSource(args[0] == "history" ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(3));
         try { await p.WaitForExitAsync(timeout.Token); }
@@ -238,7 +238,10 @@ internal static class WslAirgetlam
         try
         {
             report?.Invoke(file == null ? $"Purging {role} history..." : $"Merging and checking {role} history...");
-            await RunAsync("history", role, file == null ? "purge" : "merge", source);
+            const string previousLinux = "e05f90aacb1d001dafc5f292b8285a0a68da1e2db0d8240a793a72461aafd87f";
+            var bundled = Path.Combine(AppContext.BaseDirectory, "distribution", "airgetlam");
+            await RunAsync("history", role, file == null ? "purge" : "merge", source,
+                File.Exists(bundled) ? bundled : "-", ParserRelease.LinuxDigest, previousLinux);
         }
         catch (Exception ex) { failure = ex; }
         if (restart)
@@ -272,7 +275,7 @@ internal static class WslAirgetlam
         {
             string[] sources = profile.Sources(GameDataSettings.Load());
             if (Directory.Exists(sources[0])) dump = sources[0];
-            await RunAsync(["prepare", .. sources]);
+            await RunAsync([before.State == "stopped" && dump != "-" ? "prepare-direct" : "prepare", .. sources]);
         }
         if (action is "stop" or "restart")
         {

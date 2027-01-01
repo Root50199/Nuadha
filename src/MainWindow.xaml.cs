@@ -211,7 +211,10 @@ public partial class MainWindow : Window
         Loaded += (_, _) => PositionPortrait();
         Surface.SizeChanged += (_, _) => PositionPortrait();
         LocationChanged += (_, _) => PositionPortrait();
-        IsVisibleChanged += (_, _) => PositionPortrait();
+        IsVisibleChanged += (_, _) => {
+            PositionPortrait();
+            if (IsVisible && IsLoaded) { Refresh(); RefreshCapture(); }
+        };
         StateChanged += (_, _) => PositionPortrait();
         tray = new TrayController(this);
 
@@ -219,7 +222,7 @@ public partial class MainWindow : Window
         {
             if (!busy && Status.Text.Length > 0 && Environment.TickCount64 >= footerExpires)
                 Status.Text = "";
-            Refresh();
+            if (IsVisible && !scanningApps) Refresh();
             RefreshCapture();
         };
         RefreshCapture();
@@ -229,13 +232,16 @@ public partial class MainWindow : Window
         {
             timer.Stop();
             captureHttp.Dispose();
+            captureStartHttp.Dispose();
             Task.Run(async () => await api.DisposeAsync()).GetAwaiter().GetResult();
         };
     }
 
     private readonly System.Net.Http.HttpClient captureHttp = new(new System.Net.Http.HttpClientHandler {
         AllowAutoRedirect = false, UseProxy = false }) { Timeout = TimeSpan.FromSeconds(4), MaxResponseContentBufferSize = 262144 };
-    private bool checkingCapture, controllingCapture;
+    private readonly System.Net.Http.HttpClient captureStartHttp = new(new System.Net.Http.HttpClientHandler {
+        AllowAutoRedirect = false, UseProxy = false }) { Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = 262144 };
+    private bool checkingCapture, controllingCapture, scanningApps;
     private string? checkedAddress;
     private string? adapterAddress;
     private DateTime nextAdapterRefresh;
@@ -270,7 +276,7 @@ public partial class MainWindow : Window
         try
         {
             var address = source.Address;
-            PacketReaderSetup.ToolTip = ReaderState() is {Length: >0} health ? health : "Start or reconnect the Windows Packet Monitor reader";
+            PacketReaderSetup.ToolTip = ReaderState() + "\nReconnect Packet Monitor. Shift-click for adapter setup.";
             PacketReaderSetup.Visibility = settings.Airgetlam != null || address?.TrimEnd('/') == WslAirgetlam.Viewer.TrimEnd('/') ? Visibility.Visible : Visibility.Collapsed;
             if (address != checkedAddress) { SetConnection(null); ConnectionEditor.IsEnabled = false; }
             if (address is null)
@@ -280,14 +286,18 @@ public partial class MainWindow : Window
                 CaptureStart.IsEnabled = CaptureStop.IsEnabled = CaptureRestart.IsEnabled = false;
                 return;
             }
-            var stateTask = captureHttp.GetStringAsync(address + "/api/v2/connection");
-            var details = CaptureDetails.Read(captureHttp, address);
-            await Task.WhenAll(stateTask, details, RefreshAdapterLabels(address));
+            using var state = System.Text.Json.JsonDocument.Parse(await captureHttp.GetStringAsync(address + "/api/v2/connection"));
             if (manager.Selection != source || controllingCapture) return;
-            using var state = System.Text.Json.JsonDocument.Parse(await stateTask);
-            var info = await details;
             var root = state.RootElement;
             var running = root.GetProperty("running").GetBoolean();
+            if (source.Source == "wsl")
+                await CheckReader(false, running, root.GetProperty("failed").GetBoolean(),
+                    root.GetProperty(running ? "settings" : "next").GetProperty("device").GetString() == "pktmon0");
+            if (!IsVisible || manager.Selection != source || controllingCapture) return;
+            var details = CaptureDetails.Read(captureHttp, address);
+            await Task.WhenAll(details, RefreshAdapterLabels(address));
+            if (!IsVisible || manager.Selection != source || controllingCapture) return;
+            var info = await details;
             var label = running ? "Capturing" : root.GetProperty("failed").GetBoolean() ? "Capture failed" : "Stopped";
             var revision = root.GetProperty("revision").GetString() ?? "";
             var options = root.GetProperty("settings");
@@ -321,10 +331,12 @@ public partial class MainWindow : Window
                 var id = next.GetProperty("device").GetString() ?? "";
                 CaptureConnection.Text += $"   Next capture: {ModeName(next.GetProperty("mode").GetString() ?? "")} on {adapterLabels.GetValueOrDefault(id,id)}";
             }
+            if (source.Source == "wsl" && readerProblem != null) CaptureConnection.Text = readerProblem;
             SetConnection(address);
             CaptureStart.IsEnabled = !running && !string.IsNullOrEmpty(next.GetProperty("device").GetString());
             CaptureStop.IsEnabled = running;
             CaptureRestart.IsEnabled = info.Restart;
+
         }
         catch (Exception ex)
         {
@@ -337,6 +349,7 @@ public partial class MainWindow : Window
             CaptureStop.IsEnabled = CaptureRestart.IsEnabled = false;
             CaptureStart.IsEnabled = stopped;
             SetConnection(null);
+            if (stopped) await CheckReader(true, false, false, false);
         }
         finally { checkingCapture = false; }
     }
@@ -459,7 +472,7 @@ public partial class MainWindow : Window
                 if (attempt >= 30) throw new TimeoutException("Capture is still stopping.");
                 await Task.Delay(150);
             }
-            using var start = await captureHttp.PostAsync(address + "/api/v2/capture", null);
+            using var start = await captureStartHttp.PostAsync(address + "/api/v2/capture", null);
             start.EnsureSuccessStatusCode();
             FooterMessage = "Capture restart requested.";
         }
@@ -583,7 +596,22 @@ public partial class MainWindow : Window
         catch (Exception ex) { FooterMessage = "Windows voice preview failed. " + ex.Message; }
     }
 
-    private void OpenPacketReader(object sender, RoutedEventArgs e) => ShowInstallWizard(this,"wsl-feed");
+    private async void OpenPacketReader(object sender, RoutedEventArgs e)
+    {
+        if (controllingCapture) return;
+        if (!LocalFeed || System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift))
+        {
+            ShowInstallWizard(this,"wsl-feed");
+            return;
+        }
+        readerDenied = false;
+        readerProblem = null;
+        settings.ReaderStopped = false;
+        SettingsStore.Save(settings);
+        await RepairReader(checkedAddress != manager.Selection.Address, CaptureStop.IsEnabled, true);
+        if (readerProblem != null) FooterMessage = readerProblem;
+        RefreshCapture();
+    }
 
     private async void CaptureAction(object sender, RoutedEventArgs e)
     {
@@ -600,6 +628,21 @@ public partial class MainWindow : Window
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(viewer.Uri.AbsoluteUri) { UseShellExecute = true });
                 return;
             }
+            if (action == "start" && LocalFeed)
+            {
+                readerDenied = false;
+                retryReader = DateTime.MinValue;
+                readerProblem = null;
+                settings.ReaderStopped = false;
+                SettingsStore.Save(settings);
+                if (checkedAddress != address || draftSource.TryGetProperty("device", out var device) && device.GetString() == "pktmon0")
+                {
+                    controllingCapture = false;
+                    await RepairReader(checkedAddress != address, false, true);
+                    if (readerProblem != null) FooterMessage = readerProblem;
+                    return;
+                }
+            }
             if (action == "start") CaptureStart.IsEnabled = false;
             if (action == "start" && checkedAddress != address && settings.CompanionSource == "wsl" && settings.Airgetlam != null)
             {
@@ -613,9 +656,14 @@ public partial class MainWindow : Window
             using var request = new System.Net.Http.HttpRequestMessage(action=="stop" ? System.Net.Http.HttpMethod.Delete : System.Net.Http.HttpMethod.Post,
                 address + (action=="restart" ? "/api/v2/restart" : "/api/v2/capture"));
             if (action=="restart") request.Headers.Add("X-Airgetlam-Restart", "1");
-            using var result = await captureHttp.SendAsync(request);
+            using var result = await (action == "start" ? captureStartHttp : captureHttp).SendAsync(request);
             if(result.StatusCode==System.Net.HttpStatusCode.Conflict)throw new InvalidOperationException(await result.Content.ReadAsStringAsync());
             result.EnsureSuccessStatusCode();
+            if (settings.CompanionSource == "wsl" && action is "stop" or "restart")
+            {
+                settings.ReaderStopped = action == "stop";
+                SettingsStore.Save(settings);
+            }
             FooterMessage = $"Airgetlam {action} requested.";
         }
         catch (Exception ex) { FooterMessage = ex.Message; }
@@ -644,6 +692,18 @@ public partial class MainWindow : Window
             _ => "Source · App defaults  ▾"
         };
         int version = ++refreshVersion;
+        if (scanningApps) return;
+        scanningApps = true;
+        try { await RefreshRows(version); }
+        finally
+        {
+            scanningApps = false;
+            if (version != refreshVersion && IsVisible) Refresh();
+        }
+    }
+
+    private async Task RefreshRows(int version)
+    {
         var entries = manager.Entries().ToDictionary(a => a.Id);
         var statuses = await Task.Run(manager.CompanionStatuses);
         if (version != refreshVersion) return;

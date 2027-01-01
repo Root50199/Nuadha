@@ -848,19 +848,13 @@ public partial class MainWindow
             Job("Start Packet Monitor reader  (administrator)",async ()=>{
                 if(nics.SelectedItem is not ComboBoxItem {Tag:string[] nic})throw new IOException("Choose a connected adapter.");
                 await Debian("test -c /dev/net/tun && command -v perl && command -v ip && test ! -e /sys/class/net/pktmon0 || { echo 'Check for a running feed or missing TAP, Perl or ip.'; exit 1; }");
-                var python=await ReaderPython() ?? throw new IOException("Return to Check Windows to install Python.");
-                using var reader=new StreamReader(typeof(MainWindow).Assembly.GetManifestResourceStream("Nuadha.PacketFeed.py")!);
-                var start=new ProcessStartInfo(python){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory};
-                foreach(var a in new[]{"-I","-S","-c",reader.ReadToEnd(),nic[0],nic[1]})start.ArgumentList.Add(a);
-                using var p=Process.Start(start)!;
-                for(int i=0;i<30&&!p.HasExited;i++){
-                    await Task.Delay(1000);
-                    var health=ReaderState();
-                    if(health.StartsWith("Reader failed"))throw new IOException(health);
-                    if(health.StartsWith("Running") && await Debian("test -e /sys/class/net/pktmon0 && echo ready || echo waiting")=="ready")
-                        { newReader=true; await Check(); return "Reader running in the background. Select Next to connect the viewer."; }
-                }
-                throw new IOException("Reader not confirmed. Check Debian and Packet Monitor. ");
+                await StartReader(nic[0],nic[1]);
+                settings.ReaderMac=nic[0].Replace("-","");
+                settings.ReaderStopped=false;
+                SettingsStore.Save(settings);
+                newReader=true;
+                await Check();
+                return "Reader running in the background. Select Next to connect the viewer.";
             },"wsl-feed");
             }
             actions=page.Children.Cast<UIElement>().Skip(firstAction).Where(x=>x is not Expander).ToArray();
@@ -933,7 +927,7 @@ public partial class MainWindow
             if(hyper && linux && step==1)
             {
                 Line("Headless Debian 13",20);
-                Line("Nuadha creates a 2 CPU, 4 GB VM with a 64 GB expanding disk. Debian and Airgetlam start automatically. The first download is 3 GiB. No Linux sign-in is needed.");
+                Line("Nuadha creates a 2 CPU VM with dynamic memory (2 GB at startup, 1–4 GB while running) with a 64 GB expanding disk. Debian and Airgetlam start automatically. The first download is 3 GiB. No Linux sign-in is needed.");
                 Btn("Check Hyper-V or set up an external switch",()=>ShowHyperSetup(win));
                 if(!IsAdministrator){
                     Btn("Continue as administrator",()=>RestartSetup(win,"vm-linux"));
@@ -998,7 +992,7 @@ public partial class MainWindow
                 var h=Btn("Check or enable Hyper-V and configure mirroring",()=>{});
                 h.Click+=HyperVSetupClicked;
                 page.Children.Add(HyperVGuide(win));
-                Line("Optional quick setup uses the Default Switch for management and the only external switch for monitoring. Creates Nuadha-Capture with 2 virtual CPUs, 4 GB RAM and a 64 GB dynamic disk. Existing VMs and switches are left alone.");
+                Line("Optional quick setup uses the Default Switch for management and the only external switch for monitoring. Creates Nuadha-Capture with 2 virtual CPUs, "+(linux?"dynamic RAM (2 GB at startup, 1–4 GB while running)":"4 GB RAM")+" and a 64 GB dynamic disk. Existing VMs and switches are left alone.");
                 Job("Create new VM from ISO  (administrator)",async ()=>{
                     var iso=new OpenFileDialog{Filter="Bootable OS image|*.iso"};
                     if(iso.ShowDialog(win)!=true)return "Canceled.";
@@ -1012,7 +1006,8 @@ public partial class MainWindow
                         $name='Nuadha-Capture'
                         $disk=Join-Path (Get-VMHost).VirtualHardDiskPath 'Nuadha-Capture.vhdx'
                         if($external.Count -ne 1 -or !$mgmt -or (Get-VM | Where-Object Name -eq $name) -or (Test-Path -LiteralPath $disk)){exit 2}
-                        $vm=New-VM -Name $name -Generation 2 -MemoryStartupBytes 4GB -SwitchName $mgmt.Name -NewVHDPath $disk -NewVHDSizeBytes 64GB
+                        $vm=New-VM -Name $name -Generation 2 -MemoryStartupBytes {{(linux?"2GB":"4GB")}} -SwitchName $mgmt.Name -NewVHDPath $disk -NewVHDSizeBytes 64GB
+                        {{(linux?"Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes 1GB -StartupBytes 2GB -MaximumBytes 4GB":"")}}
                         Set-VMProcessor -VM $vm -Count 2
                         Add-VMNetworkAdapter -VM $vm -Name Monitor -SwitchName $external[0].Name
                         $dvd=Add-VMDvdDrive -VM $vm -Path $iso -Passthru

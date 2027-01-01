@@ -9,6 +9,34 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Nuadha;
 
+if (args is ["--reader-recovery"])
+{
+    var saved = new ReaderAdapter("A","192.0.2.15",false);
+    var route = new ReaderAdapter("B","192.0.2.16",true);
+    if (ReaderAdapter.Choose([saved,route],"A") != saved ||
+        ReaderAdapter.Choose([saved,route],null) != route ||
+        ReaderAdapter.Choose([route],"A") != route) throw new Exception("Adapter recovery");
+    try { ReaderAdapter.Choose([route,saved with {Gateway=true}],null); throw new Exception("Ambiguous route"); }
+    catch (IOException) {}
+    foreach (var pending in new[] { """{"device":"eth0"}""", """{"device":"pktmon0","ports":"123"}""" })
+    {
+        using var connection = System.Text.Json.JsonDocument.Parse("""{"running":true,"settings":{"device":"pktmon0"},"next":""" + pending + "}");
+        try { MainWindow.RecoveryActive(connection.RootElement); throw new Exception("Pending capture settings were ignored"); }
+        catch (IOException) {}
+    }
+    if (!MainWindow.NeedsReader(true,false,true,false,false,false,false) ||
+        !MainWindow.NeedsReader(true,false,false,true,true,false,false) ||
+        !MainWindow.NeedsReader(true,false,false,true,false,true,false) ||
+        MainWindow.NeedsReader(true,false,false,true,true,false,true) ||
+        MainWindow.NeedsReader(true,false,false,true,false,false,false) ||
+        MainWindow.NeedsReader(true,false,false,false,true,false,false) ||
+        MainWindow.NeedsReader(true,true,true,false,false,false,false) ||
+        MainWindow.NeedsReader(false,false,true,false,false,false,false))
+        throw new Exception("Unexpected reader recovery decision");
+    Console.WriteLine("Reader recovery checks passed");
+    return;
+}
+
 if (args is ["--browse"])
 {
     var dir = Directory.CreateTempSubdirectory();
@@ -307,6 +335,8 @@ if (args is ["--wsl"])
     catch (InvalidOperationException) { }
     var launch = WslAirgetlam.Command("launch", "builtin", @"C:\game dump");
     if (launch.ArgumentList[^1] != @"C:\game dump" ||
+        !launch.ArgumentList[7].Contains("export GOMAXPROCS=2 GOMEMLIMIT=1536MiB") ||
+        !launch.ArgumentList[7].Contains("if [[ $1 == prepare ]]; then mv") ||
         !launch.ArgumentList[7].Contains("-auction-timezone America/Los_Angeles") ||
         !launch.ArgumentList[7].Contains("-data \"$data\""))
         throw new Exception("Missing dump or Pacific auction time zone.");

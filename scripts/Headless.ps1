@@ -28,7 +28,7 @@ if($vm){
  $ssh=Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'
  if(!(Test-Path $ssh)){throw 'Install OpenSSH Client in Windows Optional features and retry.'}
  if((Get-FileHash $Image -Algorithm SHA512).Hash -ne 'c7cb2190d19945ccc8f2d7ac4714298ac30cc34ed09e73b3aa3b8caa51ea96079c05c4ef52aa183855d93cc186bfc28905c0ed2354d895d805ca542bc15fc904'){throw 'Debian image verification failed.'}
- if($Digest -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash $Database).Hash -ne $Digest -or (Get-FileHash $Parser).Hash -ne 'e05f90aacb1d001dafc5f292b8285a0a68da1e2db0d8240a793a72461aafd87f'){throw 'Airgetlam or database verification failed.'}
+ if($Digest -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash $Database).Hash -ne $Digest -or (Get-FileHash $Parser).Hash -ne '@LINUX_DIGEST@'){throw 'Airgetlam or database verification failed.'}
  $null=New-Item $base -ItemType Directory
  $raw=Join-Path $base 'Import.vhd'
  # Append a fixed VHD footer to a private copy. Hyper-V converts it to sparse VHDX.
@@ -84,6 +84,7 @@ write_files:
       User=airgetlam
       WorkingDirectory=/var/lib/airgetlam
       Environment=HOME=/var/lib/airgetlam
+      Environment=GOMEMLIMIT=1536MiB
       AmbientCapabilities=CAP_NET_RAW
       CapabilityBoundingSet=CAP_NET_RAW
       NoNewPrivileges=true
@@ -209,7 +210,8 @@ ethernets:
   if($GameData){Copy-Item -LiteralPath $GameData -Destination ($dir+'game.zip')}
   Copy-Item -LiteralPath $Database -Destination ($dir+'database')
  }finally{Dismount-VHD -Path $seed}
- $vm=New-VM -Name $name -Generation 2 -MemoryStartupBytes 4GB -VHDPath $disk -SwitchName $default.Name
+ $vm=New-VM -Name $name -Generation 2 -MemoryStartupBytes 2GB -VHDPath $disk -SwitchName $default.Name
+ Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes 1GB -StartupBytes 2GB -MaximumBytes 4GB
  Set-VM -VM $vm -ProcessorCount 2 -AutomaticStartAction Start -AutomaticStopAction ShutDown -AutomaticCheckpointsEnabled $false -Notes 'Nuadha headless Debian v1'
  Set-VMFirmware -VMName $name -EnableSecureBoot On -SecureBootTemplate MicrosoftUEFICertificateAuthority
  Get-VMNetworkAdapter -VMName $name | Rename-VMNetworkAdapter -NewName Management

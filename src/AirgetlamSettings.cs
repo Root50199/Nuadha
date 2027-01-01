@@ -27,7 +27,7 @@ public partial class MainWindow
         var account = new TextBox();
         if (remote)
         {
-            Note(backup, "Guest SSH username (requires a trusted SSH key and nuadha-history on the guest, see README). For forwarded addresses select the guest directly by LAN address.");
+            Note(backup, "Guest SSH username (requires a trusted SSH key and Airgetlam 0.1.33 or later on the guest PATH, see README). For forwarded addresses select the guest directly by LAN address.");
             backup.Children.Add(account);
         }
         if (selected.Address == null) { Note(backup, target); backup.IsEnabled = false; }

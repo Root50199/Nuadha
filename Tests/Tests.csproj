@@ -16,6 +16,7 @@
     <EmbeddedResource Include="../companions.json" LogicalName="Nuadha.Companions" />
     <Compile Include="../src/CaptureDetails.cs" Link="CaptureDetails.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="../src/ReaderRecovery.cs" Link="ReaderRecovery.cs" />
     <Compile Include="..\src\WslCommands.cs" Link="WslCommands.cs" />
     <Compile Include="..\src\ParserRelease.cs" Link="ParserRelease.cs" />
     <Compile Include="..\src\ViewerUpdates.cs" Link="ViewerUpdates.cs" />
